@@ -1370,10 +1370,10 @@ BOOL CHostPortDlg::OpenNetworkCamera(const CString& sHost, int nPort, const CStr
 	CString sDevicePathName = MakeDevicePathName(Dlg.m_sHost, Dlg.m_nPort, Dlg.m_nDeviceTypeMode);
 	pApp->WriteSecureProfileString(sDevicePathName, _T("HTTPGetFrameUsernameExportable"), sUser);
 	pApp->WriteSecureProfileString(sDevicePathName, _T("HTTPGetFramePasswordExportable"), sPass);
-	if (nTransport >= 0)
+	if (nTransport >= 0 && nTransport <= 3)
 	{
-		// TCP is tried first and, if the camera refuses it, UDP is used (see CRtspThread)
-		pApp->WriteProfileInt(sDevicePathName, _T("PreferTcpforRtsp"), nTransport ? 1 : 0);
+		pApp->WriteProfileInt(sDevicePathName, _T("RtspTransportMode"), nTransport);
+		pApp->WriteProfileInt(sDevicePathName, _T("PreferTcpforRtsp"), (nTransport == 0 || nTransport == 1) ? 1 : 0);
 		pApp->WriteProfileInt(sDevicePathName, _T("UdpMulticastforRtsp"), 0);
 	}
 

@@ -968,7 +968,8 @@ public:
 	volatile int m_nGetFrameVideoPort;					// Port
 	CString m_sHttpGetFrameUsername;					// Username
 	CString m_sHttpGetFramePassword;					// Password
-	volatile BOOL m_bPreferTcpforRtsp;					// As RTSP transport try first TCP then UDP
+	volatile BOOL m_bPreferTcpforRtsp;					// Legacy RTSP preference, retained for old profiles
+	volatile int m_nRtspTransportMode;					// 0 TCP, 1 TCP/UDP fallback, 2 UDP, 3 camera default
 	volatile BOOL m_bUdpMulticastforRtsp;				// As RTSP transport use UDP Multicast
 	CHttpParseProcess* volatile m_pHttpVideoParseProcess; // HTTP Video Parse & Process
 	volatile int m_nHttpVideoQuality;					// 0 Best Quality, 100 Worst Quality

@@ -2669,18 +2669,17 @@ int CVideoDeviceDoc::CRtspThread::Work()
 		AVDictionary* optsFallback = NULL; // copy of opts used to retry when the camera refuses TCP
 		BOOL bTcpFallback = FALSE;
 
-		// If set, and if TCP is available as RTSP transport, then TCP will be tried first instead of UDP
-		if (m_pDoc->m_bPreferTcpforRtsp)
+		// Scan SPY supports four distinct RTSP transport behaviours.
+		const int nTransportMode = m_pDoc->m_nRtspTransportMode;
+		if (!m_pDoc->m_bUdpMulticastforRtsp)
 		{
-			av_dict_set(&opts, "rtsp_flags", "prefer_tcp", 0);
-
-			// Offer only TCP in the SETUP request: some cameras (Yoosee/Gwell) answer
-			// '400 Bad Request' when the Transport header lists several alternatives
-			// (TCP and UDP). If the camera refuses it we retry below with UDP
-			if (!m_pDoc->m_bUdpMulticastforRtsp)
+			if (nTransportMode == 0 || nTransportMode == 1)
 				av_dict_set(&opts, "rtsp_transport", "tcp", 0);
+			else if (nTransportMode == 2)
+				av_dict_set(&opts, "rtsp_transport", "udp", 0);
+			if (nTransportMode == 1)
+				av_dict_set(&opts, "rtsp_flags", "prefer_tcp", 0);
 		}
-		
 		// Use UDP Multicast as RTSP transport
 		// Attention: when both prefer_tcp and udp_multicast are set, ffmpeg chooses UDP multicast and
 		//            not TCP even if TCP is available as RTSP transport
@@ -2713,7 +2712,7 @@ int CVideoDeviceDoc::CRtspThread::Work()
 		// Open rtsp
 		CStringA sAnsiURL(m_sURL);
 		pFormatCtx->probesize = 10000000; // the default of 5000000 bytes is too low
-		bTcpFallback = (m_pDoc->m_bPreferTcpforRtsp && !m_pDoc->m_bUdpMulticastforRtsp);
+		bTcpFallback = (m_pDoc->m_nRtspTransportMode == 1 && !m_pDoc->m_bUdpMulticastforRtsp);
 		if (bTcpFallback)
 			av_dict_copy(&optsFallback, opts, 0);
 		ret = avformat_open_input(&pFormatCtx, sAnsiURL, NULL, &opts);
@@ -4003,6 +4002,7 @@ CVideoDeviceDoc::CVideoDeviceDoc()
 	m_nGetFrameVideoPort = HTTP_DEFAULT_PORT;
 	m_nNetworkDeviceTypeMode = GENERIC_SP;
 	m_bPreferTcpforRtsp = FALSE;
+	m_nRtspTransportMode = 3;
 	m_bUdpMulticastforRtsp = FALSE;
 	m_nHttpVideoQuality = HTTP_DEFAULT_VIDEO_QUALITY;
 	m_nHttpVideoSizeX = HTTP_DEFAULT_VIDEO_SIZE_CX;
@@ -4931,6 +4931,10 @@ void CVideoDeviceDoc::LoadSettings(	double dDefaultFrameRate,
 	m_sHttpGetFrameUsername = pApp->GetSecureProfileString(sSection, _T("HTTPGetFrameUsernameExportable"));
 	m_sHttpGetFramePassword = pApp->GetSecureProfileString(sSection, _T("HTTPGetFramePasswordExportable"));
 	m_bPreferTcpforRtsp = (BOOL) pApp->GetProfileInt(sSection, _T("PreferTcpforRtsp"), FALSE);
+	m_nRtspTransportMode = (int)pApp->GetProfileInt(sSection, _T("RtspTransportMode"), -1);
+	if (m_nRtspTransportMode < 0 || m_nRtspTransportMode > 3)
+		m_nRtspTransportMode = m_bPreferTcpforRtsp ? 1 : 3;
+	m_bPreferTcpforRtsp = (m_nRtspTransportMode == 0 || m_nRtspTransportMode == 1);
 	m_bUdpMulticastforRtsp = (BOOL)pApp->GetProfileInt(sSection, _T("UdpMulticastforRtsp"), FALSE);
 
 	// All other
@@ -5116,6 +5120,7 @@ void CVideoDeviceDoc::SaveSettings()
 	pApp->WriteSecureProfileString(sSection, _T("HTTPGetFrameUsernameExportable"), m_sHttpGetFrameUsername);
 	pApp->WriteSecureProfileString(sSection, _T("HTTPGetFramePasswordExportable"), m_sHttpGetFramePassword);
 	pApp->WriteProfileInt(sSection, _T("PreferTcpforRtsp"), m_bPreferTcpforRtsp);
+	pApp->WriteProfileInt(sSection, _T("RtspTransportMode"), m_nRtspTransportMode);
 	pApp->WriteProfileInt(sSection, _T("UdpMulticastforRtsp"), m_bUdpMulticastforRtsp);
 
 	// All other

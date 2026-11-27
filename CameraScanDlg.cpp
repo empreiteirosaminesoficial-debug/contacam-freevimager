@@ -2255,11 +2255,10 @@ void CCameraScanDlg::OnOK()
 	{
 		SaveSpySettings();
 		CListBox* pTransport = (CListBox*)GetDlgItem(IDC_SPY_TRANSPORT);
-		BOOL bAuto = pTransport->GetSel(0) > 0, bTcp = pTransport->GetSel(1) > 0;
-		BOOL bUdp = pTransport->GetSel(2) > 0, bDefault = pTransport->GetSel(3) > 0;
-		// Priority: camera default wins if selected; UDP is forced only when UDP is the sole
-		// explicit choice; every other combination (including TCP or automatic) uses TCP then UDP.
-		m_nSpyTransport = bDefault ? -1 : ((bUdp && !bTcp && !bAuto) ? 0 : 1);
+		int nTransportMode = pTransport->GetCurSel();
+		if (nTransportMode < 0 || nTransportMode > 3) nTransportMode = 1;
+		// 0 = TCP only; 1 = TCP then UDP fallback; 2 = UDP only; 3 = camera default.
+		m_nSpyTransport = nTransportMode;
 	}
 	GetDlgItem(IDC_AUTH_USERNAME)->GetWindowText(m_sUser);
 	GetDlgItem(IDC_AUTH_PASSWORD)->GetWindowText(m_sPass);
@@ -2363,16 +2362,22 @@ void CCameraScanDlg::InitSpy()
 	}
 
 
-	// Transport choices are independently selectable and persisted as a bit mask.
+	// Four mutually exclusive RTSP transport modes.
 	CListBox* pTransport = (CListBox*)GetDlgItem(IDC_SPY_TRANSPORT);
-	pTransport->AddString(_T("Autom\u00e1tico (TCP, sen\u00e3o UDP)"));
-	pTransport->AddString(_T("TCP"));
-	pTransport->AddString(_T("UDP"));
-	pTransport->AddString(_T("Padr\u00e3o da c\u00e2mera (sem for\u00e7ar)"));
-	int nTransport = pApp->GetProfileInt(_T("SpyDlg"), _T("Transport"), 1);
-	if (nTransport < 0 || nTransport > 15 || nTransport == 0) nTransport = 1; // legacy automatic default
-	for (int i = 0; i < 4; ++i)
-		if (nTransport & (1 << i)) pTransport->SetSel(i);
+	pTransport->AddString(_T("TCP (somente TCP)"));
+	pTransport->AddString(_T("TCP/UDP (TCP primeiro; UDP se falhar)"));
+	pTransport->AddString(_T("UDP (somente UDP)"));
+	pTransport->AddString(_T("Sem (padr\u00e3o da c\u00e2mera)"));
+	int nTransportMode = (int)pApp->GetProfileInt(_T("SpyDlg"), _T("TransportMode"), -1);
+	if (nTransportMode < 0 || nTransportMode > 3)
+	{
+		int nLegacy = (int)pApp->GetProfileInt(_T("SpyDlg"), _T("Transport"), 1);
+		if (nLegacy & 8) nTransportMode = 3;
+		else if (nLegacy & 4) nTransportMode = 2;
+		else if (nLegacy & 2) nTransportMode = 0;
+		else nTransportMode = 1;
+	}
+	pTransport->SetCurSel(nTransportMode);
 }
 
 void CCameraScanDlg::SaveSpySettings()
@@ -2400,9 +2405,9 @@ void CCameraScanDlg::SaveSpySettings()
 	}
 	pApp->WriteProfileString(_T("SpyDlg"), _T("Makers"), sModes);
 	CListBox* pTransport = (CListBox*)GetDlgItem(IDC_SPY_TRANSPORT);
-	int nTransport = 0;
-	for (int i = 0; i < 4; ++i) if (pTransport->GetSel(i) > 0) nTransport |= (1 << i);
-	pApp->WriteProfileInt(_T("SpyDlg"), _T("Transport"), nTransport);
+	int nTransportMode = pTransport->GetCurSel();
+	if (nTransportMode < 0 || nTransportMode > 3) nTransportMode = 1;
+	pApp->WriteProfileInt(_T("SpyDlg"), _T("TransportMode"), nTransportMode);
 }
 
 void CCameraScanDlg::StartSpyScan()
