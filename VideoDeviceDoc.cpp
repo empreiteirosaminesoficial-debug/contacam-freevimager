@@ -5810,7 +5810,7 @@ void CVideoDeviceDoc::OnUpdateCaptureRecord(CCmdUI* pCmdUI)
 // because the person clicked the button on purpose)
 void CVideoDeviceDoc::OnCaptureSpy()
 {
-	if (m_pDxCapture || m_sGetFrameVideoHost.IsEmpty())
+	if (m_sGetFrameVideoHost.IsEmpty())
 		return;
 	CAutoFixCtx* pCtx = new CAutoFixCtx;
 	pCtx->m_sDevicePathName = GetDevicePathName();
@@ -5826,7 +5826,7 @@ void CVideoDeviceDoc::OnCaptureSpy()
 
 void CVideoDeviceDoc::OnUpdateCaptureSpy(CCmdUI* pCmdUI)
 {
-	pCmdUI->Enable(!m_pDxCapture && !m_sGetFrameVideoHost.IsEmpty());
+	pCmdUI->Enable(!m_sGetFrameVideoHost.IsEmpty() && !m_bClosing);
 }
 
 // "Network / IP Camera" of the camera settings button: the same dialog as the File menu one, but filled with the
@@ -5834,7 +5834,7 @@ void CVideoDeviceDoc::OnUpdateCaptureSpy(CCmdUI* pCmdUI)
 // stream path changes the camera is reopened with the new configuration and the old one is removed
 void CVideoDeviceDoc::OnCaptureNetworkEdit()
 {
-	if (m_pDxCapture || m_sGetFrameVideoHost.IsEmpty())
+	if (m_sGetFrameVideoHost.IsEmpty() || m_bClosing)
 		return;
 
 	CHostPortDlg dlg;
@@ -5880,7 +5880,7 @@ void CVideoDeviceDoc::OnCaptureNetworkEdit()
 
 void CVideoDeviceDoc::OnUpdateCaptureNetworkEdit(CCmdUI* pCmdUI)
 {
-	pCmdUI->Enable(!m_pDxCapture && !m_sGetFrameVideoHost.IsEmpty() && !m_bClosing);
+	pCmdUI->Enable(!m_sGetFrameVideoHost.IsEmpty() && !m_bClosing);
 }
 
 // Trash toolbar button: same removal as the trash icon that used to float over the video
