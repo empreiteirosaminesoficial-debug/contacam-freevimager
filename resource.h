@@ -3281,6 +3281,8 @@
 #define ID_CAPTURE_NETWORK_EDIT         33564
 #define IDC_STATIC_AUTODETECT           2619
 #define IDC_STATIC_AUTODETECT_HINT      2620
+#define IDC_BUTTON_DETECT_FLOWS          2621
+#define IDC_EDIT_CAMERA_MASK             2622
 
 // Next default values for new objects
 //
@@ -3289,7 +3291,7 @@
 #define _APS_3D_CONTROLS                     1
 #define _APS_NEXT_RESOURCE_VALUE        1505
 #define _APS_NEXT_COMMAND_VALUE         33565
-#define _APS_NEXT_CONTROL_VALUE         2621
+#define _APS_NEXT_CONTROL_VALUE         2623
 #define _APS_NEXT_SYMED_VALUE           101
 #endif
 #endif
