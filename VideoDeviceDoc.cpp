@@ -3964,6 +3964,7 @@ CVideoDeviceDoc::CVideoDeviceDoc()
 	m_lEffectiveDataRateSum = 0;
 	m_bPlacementLoaded = FALSE;
 	m_bCaptureStarted = FALSE;
+	m_bSpyRunning = FALSE;
 	memset(m_szFrameAnnotation, 0, MAX_PATH * sizeof(TCHAR));
 	m_bShowFrameTime = TRUE;
 	m_bShowFrameMilliseconds = FALSE;
@@ -5810,8 +5811,24 @@ void CVideoDeviceDoc::OnUpdateCaptureRecord(CCmdUI* pCmdUI)
 // because the person clicked the button on purpose)
 void CVideoDeviceDoc::OnCaptureSpy()
 {
-	if (m_sGetFrameVideoHost.IsEmpty())
+	if (m_bClosing)
 		return;
+
+	// USB/local cameras and crop cameras have no network address of their own:
+	// open the Spy window (network search) instead of doing nothing
+	if (m_pDxCapture || m_sGetFrameVideoHost.IsEmpty() || m_nNetworkDeviceTypeMode == CROP_CAMERA)
+	{
+		::AfxGetMainFrame()->PostMessage(WM_COMMAND, ID_SPY, 0);
+		return;
+	}
+
+	// Already searching this camera
+	if (m_bSpyRunning)
+	{
+		::AfxGetMainFrame()->StatusText(_T("Spy: a busca desta c\u00e2mera ainda est\u00e1 em andamento, aguarde..."));
+		return;
+	}
+
 	CAutoFixCtx* pCtx = new CAutoFixCtx;
 	pCtx->m_sDevicePathName = GetDevicePathName();
 	pCtx->m_sHost = m_sGetFrameVideoHost;
@@ -5819,14 +5836,30 @@ void CVideoDeviceDoc::OnCaptureSpy()
 	pCtx->m_nOldMode = (int)m_nNetworkDeviceTypeMode;
 	pCtx->m_sUser = m_sHttpGetFrameUsername;
 	pCtx->m_sPass = m_sHttpGetFramePassword;
+	pCtx->m_sFallbackUrl = ::AfxGetApp()->GetProfileString(pCtx->m_sDevicePathName, _T("AutoSpyFallbackUrl"), _T(""));
+	pCtx->m_sFallbackPath = ::AfxGetApp()->GetProfileString(pCtx->m_sDevicePathName, _T("AutoSpyFallbackPath"), _T(""));
+	pCtx->m_nFallbackPort = ::AfxGetApp()->GetProfileInt(pCtx->m_sDevicePathName, _T("AutoSpyFallbackPort"), 0);
+	pCtx->m_nFallbackMode = ::AfxGetApp()->GetProfileInt(pCtx->m_sDevicePathName, _T("AutoSpyFallbackMode"), -1);
 	pCtx->m_bSilentApply = TRUE;
 	if (!::PostMessage(::AfxGetMainFrame()->GetSafeHwnd(), WM_THREADSAFE_AUTOFIX_START, 1, (LPARAM)pCtx))
+	{
 		delete pCtx;
+		return;
+	}
+
+	// Immediate feedback: the button stays pressed and the status bar says what is happening
+	m_bSpyRunning = TRUE;
+	CString sMsg;
+	sMsg.Format(_T("Spy: procurando a configura\u00e7\u00e3o de \"%s\" (%s)... isso pode levar alguns minutos."),
+				GetAssignedDeviceName(), m_sGetFrameVideoHost);
+	::AfxGetMainFrame()->StatusText(sMsg);
 }
 
 void CVideoDeviceDoc::OnUpdateCaptureSpy(CCmdUI* pCmdUI)
 {
-	pCmdUI->Enable(!m_sGetFrameVideoHost.IsEmpty() && !m_bClosing);
+	// Always clickable (except while closing): on cameras without a network address it opens the Spy window
+	pCmdUI->Enable(!m_bClosing);
+	pCmdUI->SetCheck(m_bSpyRunning ? 1 : 0);
 }
 
 // "Network / IP Camera" of the camera settings button: the same dialog as the File menu one, but filled with the
@@ -8275,7 +8308,13 @@ void CVideoDeviceDoc::ProcessI420Frame(LPBYTE pData, DWORD dwSize, LONGLONG llPt
 				}
 			}
 				// Learn an alternate supported network stream for later silent recovery.
-				if (!m_pDxCapture && !m_sGetFrameVideoHost.IsEmpty() && m_nNetworkDeviceTypeMode != CROP_CAMERA && !((CUImagerApp*)::AfxGetApp())->m_bServiceProcess)
+				// Only once per camera: before it ran at every opening of every camera, and with several
+				// cameras/DVR channels many full scans ran at the same time against the same device,
+				// making the program (and the DVR) slow. The main frame also runs them one at a time
+				if (!m_pDxCapture && !m_sGetFrameVideoHost.IsEmpty() && m_nNetworkDeviceTypeMode != CROP_CAMERA && !((CUImagerApp*)::AfxGetApp())->m_bServiceProcess &&
+					::AfxGetApp()->GetProfileInt(GetDevicePathName(), _T("AutoSpyLearnDone"), 0) == 0 &&
+					::AfxGetApp()->GetProfileString(GetDevicePathName(), _T("AutoSpyFallbackUrl"), _T("")).IsEmpty() &&
+					::AfxGetApp()->GetProfileInt(GetDevicePathName(), _T("AutoSpyFallbackMode"), -1) < 0)
 				{
 					CAutoFixCtx* pLearnCtx = new CAutoFixCtx;
 					pLearnCtx->m_sDevicePathName = GetDevicePathName();

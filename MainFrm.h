@@ -311,6 +311,8 @@ protected:
 	afx_msg LONG OnThreadSafeAutoScanDone(WPARAM wparam, LPARAM lparam);
 	afx_msg LONG OnThreadSafeAutoFixStart(WPARAM wparam, LPARAM lparam);
 	afx_msg LONG OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam);
+	CStringArray m_saAutoFixRunning;	// device path names the Spy is searching right now (UI thread only)
+	int FindAutoFixRunning(const CString& sDevicePathName);
 	afx_msg LONG OnRemoveCameraConfig(WPARAM wparam, LPARAM lparam);
 	afx_msg void OnRecSpeedClick();
 	afx_msg void OnCropCamera();

@@ -202,8 +202,8 @@ BEGIN
         POPUP "Modo DVR"
         BEGIN
             MENUITEM "Desligado",                   ID_DVR_OFF
-            MENUITEM "C\u00e2mera grande + coluna",     ID_DVR_COLUMN
-            MENUITEM "C\u00e2mera grande + quadrados (L)", ID_DVR_L
+            MENUITEM "Câmera grande + coluna",     ID_DVR_COLUMN
+            MENUITEM "Câmera grande + quadrados (L)", ID_DVR_L
             MENUITEM "Grade (quadrados iguais)",    ID_DVR_GRID
         END
     END
@@ -867,9 +867,9 @@ BEGIN
     LTEXT           "-",IDC_STATIC2202,150,208,8,8
     LTEXT           "0",IDC_STATIC2203,151,114,8,8
     LTEXT           "Hue",IDC_STATIC2204,182,5,14,8
-    LTEXT           "+180Â°",IDC_STATIC2205,204,18,22,8
-    LTEXT           "-180Â°",IDC_STATIC2206,204,208,19,8
-    LTEXT           "0Â°",IDC_STATIC2207,206,114,8,8
+    LTEXT           "+180°",IDC_STATIC2205,204,18,22,8
+    LTEXT           "-180°",IDC_STATIC2206,204,208,19,8
+    LTEXT           "0°",IDC_STATIC2207,206,114,8,8
 END
 
 IDD_AUDIOIN_SOURCE DIALOGEX 0, 0, 157, 58
@@ -1010,12 +1010,12 @@ BEGIN
     PUSHBUTTON      "Buscar na rede...",IDC_BUTTON_OPEN_SCAN_LAN,14,302,98,14
     PUSHBUTTON      "Canais do DVR...",IDC_BUTTON_OPEN_SCAN_DVR,119,302,98,14
     PUSHBUTTON      "Detectar fluxos",IDC_BUTTON_DETECT_FLOWS,14,322,203,16
-    CONTROL         "Procurar outras cÃ¢meras apÃ³s conectar",IDC_CHECK_AUTOSCAN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,344,203,10
+    CONTROL         "Procurar outras câmeras após conectar",IDC_CHECK_AUTOSCAN,"Button",BS_AUTOCHECKBOX | WS_TABSTOP,14,344,203,10
     DEFPUSHBUTTON   "OK",IDOK,7,376,57,18
     PUSHBUTTON      "Cancel",IDCANCEL,86,376,57,18
     PUSHBUTTON      "?",IDC_BUTTON_HELP,166,376,57,18
     GROUPBOX        "Camera IP or Hostname or URL",IDC_STATIC_IP,7,5,306,34
-    LTEXT           "MÃ¡scara / CIDR",IDC_STATIC_AUTODETECT,226,11,75,8
+    LTEXT           "Máscara / CIDR",IDC_STATIC_AUTODETECT,226,11,75,8
     EDITTEXT        IDC_EDIT_CAMERA_MASK,226,21,78,13,ES_AUTOHSCROLL
     GROUPBOX        "Camera Port",IDC_STATIC_PORT,7,44,216,33
     GROUPBOX        "Camera Maker and Protocol",IDC_STATIC_DEVICETYPEMODE,7,84,216,60
@@ -1034,12 +1034,12 @@ END
 
 IDD_CAMERASCAN DIALOGEX 0, 0, 300, 208
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Localizar cÃ¢meras"
+CAPTION "Localizar câmeras"
 FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     CONTROL         "",IDC_LIST_FOUND_CAMERAS,"SysListView32",LVS_REPORT | LVS_SHOWSELALWAYS | LVS_SINGLESEL | WS_BORDER | WS_TABSTOP,7,7,286,110
     LTEXT           "",IDC_STATIC_SCAN_STATUS,7,121,286,10,SS_ENDELLIPSIS
-    LTEXT           "UsuÃ¡rio",IDC_STATIC_SCAN_USER,7,138,36,8
+    LTEXT           "Usuário",IDC_STATIC_SCAN_USER,7,138,36,8
     EDITTEXT        IDC_AUTH_USERNAME,45,136,60,13,ES_AUTOHSCROLL
     LTEXT           "Senha",IDC_STATIC_SCAN_PASS,110,138,32,8
     EDITTEXT        IDC_AUTH_PASSWORD,144,136,60,13,ES_PASSWORD | ES_AUTOHSCROLL
@@ -1054,7 +1054,7 @@ END
 
 IDD_SPY DIALOGEX 0, 0, 330, 290
 STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
-CAPTION "Spy - procurar cÃ¢meras na rede"
+CAPTION "Spy - procurar câmeras na rede"
 FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
     LTEXT           "IP base (vazio = LAN)",IDC_STATIC,7,7,110,8
@@ -1063,13 +1063,13 @@ BEGIN
     EDITTEXT        IDC_SPY_MASK,123,18,100,13,ES_AUTOHSCROLL
     LTEXT           "IP final (opcional)",IDC_STATIC,229,7,94,8
     EDITTEXT        IDC_SPY_TO,229,18,94,13,ES_AUTOHSCROLL
-    LTEXT           "Portas (muda para a prÃ³xima se uma nÃ£o funcionar)",IDC_STATIC,7,38,200,8
+    LTEXT           "Portas (muda para a próxima se uma não funcionar)",IDC_STATIC,7,38,200,8
     EDITTEXT        IDC_SPY_PORTS,7,49,316,13,ES_AUTOHSCROLL
     LTEXT           "Marca / modelo",IDC_STATIC,7,69,100,8
     LISTBOX         IDC_SPY_MAKER,7,80,205,39,LBS_EXTENDEDSEL | LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP | WS_BORDER
     LTEXT           "Transporte",IDC_STATIC,222,69,101,8
     LISTBOX         IDC_SPY_TRANSPORT,222,80,101,39,LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_TABSTOP | WS_BORDER
-    LTEXT           "UsuÃ¡rio",IDC_STATIC,7,128,30,8
+    LTEXT           "Usuário",IDC_STATIC,7,128,30,8
     EDITTEXT        IDC_AUTH_USERNAME,40,126,80,13,ES_AUTOHSCROLL
     LTEXT           "Senha",IDC_STATIC,135,128,26,8
     EDITTEXT        IDC_AUTH_PASSWORD,165,126,80,13,ES_PASSWORD | ES_AUTOHSCROLL
@@ -1194,9 +1194,9 @@ BEGIN
     LTEXT           "-",IDC_STATIC2314,15,187,8,8
     LTEXT           "-",IDC_STATIC2315,15,157,8,8
     LTEXT           "Redeye Hue Range:",IDC_STATIC2316,15,46,69,8
-    LTEXT           "Â°",IDC_STATIC2317,146,43,8,14
+    LTEXT           "°",IDC_STATIC2317,146,43,8,14
     CTEXT           "-",IDC_STATIC2318,154,44,8,12,SS_CENTERIMAGE
-    LTEXT           "Â°",IDC_STATIC2319,206,43,8,14
+    LTEXT           "°",IDC_STATIC2319,206,43,8,14
 END
 
 IDD_DECREASE_BPP DIALOGEX 0, 0, 118, 64
@@ -1227,9 +1227,9 @@ STYLE DS_SETFONT | DS_MODALFRAME | DS_FIXEDSYS | DS_CENTER | WS_POPUP | WS_CAPTI
 CAPTION "Rotation & Flipping"
 FONT 8, "MS Shell Dlg", 0, 0, 0x1
 BEGIN
-    CONTROL         "Rotate 90Â° CW",IDC_RADIO_TRANSFORMATION0,"Button",BS_AUTORADIOBUTTON | WS_GROUP,13,18,64,10
-    CONTROL         "Rotate 90Â° CCW",IDC_RADIO_TRANSFORMATION1,"Button",BS_AUTORADIOBUTTON,13,34,69,10
-    CONTROL         "Rotate 180Â°",IDC_RADIO_TRANSFORMATION2,"Button",BS_AUTORADIOBUTTON,13,50,54,10
+    CONTROL         "Rotate 90° CW",IDC_RADIO_TRANSFORMATION0,"Button",BS_AUTORADIOBUTTON | WS_GROUP,13,18,64,10
+    CONTROL         "Rotate 90° CCW",IDC_RADIO_TRANSFORMATION1,"Button",BS_AUTORADIOBUTTON,13,34,69,10
+    CONTROL         "Rotate 180°",IDC_RADIO_TRANSFORMATION2,"Button",BS_AUTORADIOBUTTON,13,50,54,10
     CONTROL         "Flip Left-Right",IDC_RADIO_TRANSFORMATION3,"Button",BS_AUTORADIOBUTTON,13,66,59,10
     CONTROL         "Flip Top-Down",IDC_RADIO_TRANSFORMATION4,"Button",BS_AUTORADIOBUTTON,13,82,62,10
     CONTROL         "Rotate CW:",IDC_RADIO_TRANSFORMATION5,"Button",BS_AUTORADIOBUTTON,13,98,48,10
@@ -1248,7 +1248,7 @@ BEGIN
     GROUPBOX        "Select the Transformation",IDC_STATIC2321,7,5,153,137
     LTEXT           "Background Color:",IDC_STATIC2322,25,111,62,10
     LTEXT           "'",IDC_STATIC2323,152,95,5,12
-    LTEXT           "Â°",IDC_STATIC2324,115,95,5,8
+    LTEXT           "°",IDC_STATIC2324,115,95,5,8
 END
 
 IDD_RESIZING_DPI DIALOGEX 0, 0, 302, 171
@@ -1310,8 +1310,8 @@ BEGIN
     LTEXT           "1. Please donate the requested $10 USD per installation at:",IDC_STATIC,13,167,198,8
     LTEXT           "2. Enter here the email address used to donate, this will remove the ""NO DONATION"" text:",IDC_STATIC,13,181,374,8
     LTEXT           "NOTE",IDC_STATIC,13,213,19,8
-    LTEXT           "Â• Email addresses of past donors are all valid.",IDC_STATIC,13,223,374,8
-    LTEXT           "Â• For each additional installation please donate another $10 USD, the same email address can then be used.",IDC_STATIC,13,234,374,8
+    LTEXT           "• Email addresses of past donors are all valid.",IDC_STATIC,13,223,374,8
+    LTEXT           "• For each additional installation please donate another $10 USD, the same email address can then be used.",IDC_STATIC,13,234,374,8
     GROUPBOX        "Donation",IDC_STATIC,7,154,388,95
     LTEXT           "Privacy Policy: provided email address is sent encrypted to contaware.com. Your personal data is kept confidential. We believe that all our processes are EU GDPR compliant.",IDC_STATIC,13,284,374,19
     CONTROL         "<a>www.contaware.com</a>",IDC_SYSLINK_HOMEPAGE,"SysLink",WS_TABSTOP,216,167,171,8
@@ -3159,14 +3159,14 @@ BEGIN
     IDS_MULTILANG_1227      "Please Click in the Middle of a Red-Eye!"
     IDS_MULTILANG_1228      "*** Click In The Middle Of A Red-Eye ***"
     IDS_MULTILANG_1229      "*** Click Inside The Image To Get The Background Color ***"
-    IDS_MULTILANG_1230      "Redeye with Hue: %0.1fÂ° , Red/Green: %0.1f "
+    IDS_MULTILANG_1230      "Redeye with Hue: %0.1f° , Red/Green: %0.1f "
     IDS_MULTILANG_1231      "*** CTRL / SHIFT + Click to add / remove mask pixel ***"
 END
 
 STRINGTABLE
 BEGIN
-    IDS_MULTILANG_1232      "No Redeye with Hue: %0.1fÂ° , Red/Green: %0.1f "
-    IDS_MULTILANG_1233      "Hue: %0.1fÂ° "
+    IDS_MULTILANG_1232      "No Redeye with Hue: %0.1f° , Red/Green: %0.1f "
+    IDS_MULTILANG_1233      "Hue: %0.1f° "
     IDS_MULTILANG_1235      "*** CTRL Lock Ratio, ENTER Apply, ESC Cancel ***"
     IDS_MULTILANG_1236      "*** CTRL Lock Ratio / Swap two windows ***"
     IDS_MULTILANG_1243      "KB"
@@ -3370,8 +3370,8 @@ END
 STRINGTABLE
 BEGIN
     ID_EDIT_DELETE          "Delete\nDelete"
-    ID_EDIT_ROTATE_90CW     "Rotate current image 90Â° clockwise (CTRL + Right Arrow)\nRotate 90Â° CW"
-    ID_EDIT_ROTATE_90CCW    "Rotate current image 90Â° counter clockwise (CTRL + Left Arrow)\nRotate 90Â° CCW"
+    ID_EDIT_ROTATE_90CW     "Rotate current image 90° clockwise (CTRL + Right Arrow)\nRotate 90° CW"
+    ID_EDIT_ROTATE_90CCW    "Rotate current image 90° counter clockwise (CTRL + Left Arrow)\nRotate 90° CCW"
     ID_VIEW_NEXT_PICTURE    "Show next image (SPACE)\nNext Image"
     ID_VIEW_PREVIOUS_PICTURE "Show previous image (BACKSPACE)\nPrevious Image"
 END
@@ -3430,9 +3430,9 @@ BEGIN
     ID_EDIT_DEACTIVATE_ALLZONES "Deactivate all zones\nDeactivate All Zones"
     ID_CAPTURE_NETWORK      "Network / IP camera\nNetwork / IP Camera"
     ID_CAPTURE_RECORD       "Recording\nRecording"
-    ID_CAPTURE_SPY          "Procura a porta/protocolo certo desta c\u00e2mera agora e aplica sem perguntar\nSpy"
-    ID_CAPTURE_NETWORK_EDIT "Ver e editar a configura\u00e7\u00e3o de rede / IP cam desta c\u00e2mera\nNetwork / IP Camera"
-    ID_CAPTURE_DELETE_CAMERA "Excluir esta c\u00e2mera\nExcluir c\u00e2mera"
+    ID_CAPTURE_SPY          "Procura a porta/protocolo certo desta câmera agora e aplica sem perguntar\nSpy"
+    ID_CAPTURE_NETWORK_EDIT "Ver e editar a configuração de rede / IP cam desta câmera\nNetwork / IP Camera"
+    ID_CAPTURE_DELETE_CAMERA "Excluir esta câmera\nExcluir câmera"
     ID_VIEW_ALL_NEXT_PICTURE 
                             "Show next image of all open documents\nAll Next Image"
     ID_VIEW_ALL_PREVIOUS_PICTURE 
@@ -3883,8 +3883,8 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_STRING1664          "PhotographerÂ©:\t%s"
-    IDS_STRING1665          "EditorÂ©:\t%s"
+    IDS_STRING1664          "Photographer©:\t%s"
+    IDS_STRING1665          "Editor©:\t%s"
     IDS_STRING1666          "Taken on:\t%s\r\n"
     IDS_STRING1667          "Orientation:\t%s\r\n"
     IDS_STRING1668          "Flash used:\tyes"
@@ -3942,7 +3942,7 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_STRING1712          "Temperature:\t%.1fÂ°C\r\n"
+    IDS_STRING1712          "Temperature:\t%.1f°C\r\n"
     IDS_STRING1713          "Humidity:\t%.0f%%\r\n"
     IDS_STRING1714          "Pressure:\t%.0fmbar"
     IDS_STRING1715          "Water depth:\t%.1fm\r\n"

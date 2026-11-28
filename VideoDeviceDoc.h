@@ -879,6 +879,7 @@ public:
 	volatile DWORD m_dwLastVideoHeight;					// Last processed video height
 	volatile BOOL m_bPlacementLoaded;					// Placement Settings have been loaded
 	volatile BOOL m_bCaptureStarted;					// Flag set when first frame has been processed
+	BOOL m_bSpyRunning;									// The Spy is searching this camera (UI thread only, shows the button pressed)
 	CTime m_CaptureStartTime;							// Grabbing device started at this time
 	CString m_sLastConnectionError;						// Last connection error
 	CRITICAL_SECTION m_csConnectionError;				// Critical section for the connection error

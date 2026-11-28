@@ -2418,19 +2418,71 @@ LONG CMainFrame::OnRemoveCameraConfig(WPARAM wparam, LPARAM lparam)
 LONG CMainFrame::OnThreadSafeAutoFixStart(WPARAM wparam, LPARAM lparam)
 {
 	CAutoFixCtx* pCtx = (CAutoFixCtx*)lparam;
-	if (pCtx)
+	if (!pCtx)
+		return 0;
+
+	// wparam == 1: the person clicked the camera's Spy button, always runs.
+	// wparam == 0: the 2-minutes automatic trigger, only runs when that setting is on.
+	// wparam == 2: the one-time learning of an alternative stream.
+	if (wparam == 0 && !::AfxGetApp()->GetProfileInt(_T("HostPortDlg"), _T("AutoSpyUnconnected"), 1))
 	{
-		// wparam != 0: the person clicked the camera's Spy button, always runs. wparam == 0: the
-		// 2-minutes automatic trigger, only runs when that setting is on
-		if (wparam != 0 || ::AfxGetApp()->GetProfileInt(_T("HostPortDlg"), _T("AutoSpyUnconnected"), 1))
+		delete pCtx;
+		return 0;
+	}
+
+	// The camera was closed or removed meanwhile (for example while waiting its turn)
+	if (!FindVideoDeviceDoc(pCtx->m_sDevicePathName))
+	{
+		delete pCtx;
+		return 0;
+	}
+
+	// Never two searches for the same camera
+	if (FindAutoFixRunning(pCtx->m_sDevicePathName) >= 0)
+	{
+		if (wparam == 1)
 		{
-			pCtx->m_hNotify = GetSafeHwnd();
-			StartAutoFix(pCtx); // the ownership passes to the scan thread
+			CVideoDeviceDoc* pDoc = FindVideoDeviceDoc(pCtx->m_sDevicePathName);
+			if (pDoc)
+				pDoc->m_bSpyRunning = FALSE;
+			StatusText(_T("Spy: j\u00e1 existe uma busca autom\u00e1tica desta c\u00e2mera em andamento, aguarde o resultado."));
 		}
-		else
+		delete pCtx;
+		return 0;
+	}
+
+	// Automatic searches run one at a time: each one opens many connections, several together
+	// slowed down the program and overloaded the DVR. If one is running, try again in 30 seconds.
+	// The Spy button (wparam == 1) does not wait
+	if (wparam != 1 && m_saAutoFixRunning.GetSize() > 0)
+	{
+		if (!CPostDelayedMessageThread::PostDelayedMessage(GetSafeHwnd(), WM_THREADSAFE_AUTOFIX_START, 30000, wparam, lparam))
 			delete pCtx;
+		return 0;
+	}
+
+	CString sDevicePathName(pCtx->m_sDevicePathName);
+	pCtx->m_hNotify = GetSafeHwnd();
+	if (StartAutoFix(pCtx)) // the ownership passes to the scan thread (it posts WM_THREADSAFE_AUTOFIX_DONE)
+		m_saAutoFixRunning.Add(sDevicePathName);
+	else if (wparam == 1)
+	{
+		CVideoDeviceDoc* pDoc = FindVideoDeviceDoc(sDevicePathName);
+		if (pDoc)
+			pDoc->m_bSpyRunning = FALSE;
+		StatusText(_T("Spy: n\u00e3o foi poss\u00edvel iniciar a busca."));
 	}
 	return 0;
+}
+
+int CMainFrame::FindAutoFixRunning(const CString& sDevicePathName)
+{
+	for (int i = 0 ; i < m_saAutoFixRunning.GetSize() ; i++)
+	{
+		if (m_saAutoFixRunning[i] == sDevicePathName)
+			return i;
+	}
+	return -1;
 }
 
 LONG CMainFrame::OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam)
@@ -2438,8 +2490,22 @@ LONG CMainFrame::OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam)
 	CAutoFixCtx* pCtx = (CAutoFixCtx*)lparam;
 	if (!pCtx)
 		return 0;
+
+	// The search of this camera has finished
+	int nRunning = FindAutoFixRunning(pCtx->m_sDevicePathName);
+	if (nRunning >= 0)
+		m_saAutoFixRunning.RemoveAt(nRunning);
+	CVideoDeviceDoc* pSpyDoc = FindVideoDeviceDoc(pCtx->m_sDevicePathName);
+	if (pSpyDoc && pCtx->m_bSilentApply)
+	{
+		pSpyDoc->m_bSpyRunning = FALSE;
+		StatusText(pCtx->m_bFound ? _T("Spy: busca conclu\u00edda.") : _T("Spy: busca conclu\u00edda, nada encontrado."));
+	}
+
 	if (pCtx->m_bLearnOnly)
 	{
+		// Learned once: do not search again at every opening
+		::AfxGetApp()->WriteProfileInt(pCtx->m_sDevicePathName, _T("AutoSpyLearnDone"), 1);
 		if (pCtx->m_bFound)
 		{
 			::AfxGetApp()->WriteProfileString(pCtx->m_sDevicePathName, _T("AutoSpyFallbackUrl"), pCtx->m_Result.m_sUrl);

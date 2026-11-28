@@ -170,7 +170,7 @@ public:
 	BOOL m_bAutomatic;	// timeout recovery: apply silently and preserve linked crop cameras
 };
 
-void StartAutoFix(CAutoFixCtx* pCtx); // deletes pCtx if the thread cannot be started
+BOOL StartAutoFix(CAutoFixCtx* pCtx); // deletes pCtx and returns FALSE if the thread cannot be started
 
 /////////////////////////////////////////////////////////////////////////////
 // CCameraScanDlg dialog

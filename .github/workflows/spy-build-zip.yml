@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - spy-transport-modes-20261127
+      - spy-fix-desempenho-20261127
   workflow_dispatch:
 
 permissions:
@@ -17,11 +18,26 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+      # The projects use the v142 toolset with MFC; the windows-2022 image has v142 but not
+      # its MFC/ATL libraries (error MSB8041), so the program was never really compiled.
+      - name: Install MFC/ATL for the v142 toolset
+        shell: pwsh
+        run: |
+          $vsPath = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+          $p = Start-Process -FilePath $installer -ArgumentList @(
+            'modify', '--installPath', "`"$vsPath`"",
+            '--add', 'Microsoft.VisualStudio.Component.VC.14.29.16.11.MFC',
+            '--add', 'Microsoft.VisualStudio.Component.VC.14.29.16.11.ATL',
+            '--quiet', '--norestart', '--nocache'
+          ) -Wait -PassThru
+          Write-Host "vs_installer exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
       - name: Locate MSBuild
         uses: microsoft/setup-msbuild@v2
+      # No continue-on-error: a failed compilation must show as a failed run
       - name: Build ContaCam (Win32)
         id: build
-        continue-on-error: true
         shell: pwsh
         run: |
           msbuild .\uImager.vcxproj /m /p:Configuration="Debug ContaCam" /p:Platform=Win32 /verbosity:minimal 2>&1 | Tee-Object -FilePath build-log.txt

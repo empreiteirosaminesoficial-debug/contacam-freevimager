@@ -1918,10 +1918,14 @@ static UINT AutoFixThreadProc(LPVOID pParam)
 	return 0;
 }
 
-void StartAutoFix(CAutoFixCtx* pCtx)
+BOOL StartAutoFix(CAutoFixCtx* pCtx)
 {
 	if (!::AfxBeginThread(AutoFixThreadProc, pCtx, THREAD_PRIORITY_BELOW_NORMAL))
+	{
 		delete pCtx;
+		return FALSE;
+	}
+	return TRUE;
 }
 
 /////////////////////////////////////////////////////////////////////////////
