@@ -13,6 +13,7 @@
 #include "VideoDeviceDoc.h"
 #include "CMD5.h"
 #include <iphlpapi.h>
+#include <wincrypt.h>
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -2112,6 +2113,294 @@ static BOOL IsPrivateIpv4(const CString& sHost, DWORD& dwIp)
 	return (a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168) || (a == 169 && b == 254));
 }
 
+/////////////////////////////////////////////////////////////////////////////
+// ONVIF: asks the camera itself the address of its streams (GetCapabilities ->
+// GetProfiles -> GetStreamUri), with WS-Security UsernameToken authentication
+
+static BOOL Sha1Hash(const BYTE* pData, DWORD dwSize, BYTE* pOut20)
+{
+	HCRYPTPROV hProv = 0;
+	HCRYPTHASH hHash = 0;
+	BOOL bOk = FALSE;
+	if (::CryptAcquireContext(&hProv, NULL, NULL, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT))
+	{
+		if (::CryptCreateHash(hProv, CALG_SHA1, 0, 0, &hHash))
+		{
+			DWORD dwLen = 20;
+			bOk = ::CryptHashData(hHash, pData, dwSize, 0) && ::CryptGetHashParam(hHash, HP_HASHVAL, pOut20, &dwLen, 0);
+			::CryptDestroyHash(hHash);
+		}
+		::CryptReleaseContext(hProv, 0);
+	}
+	return bOk;
+}
+
+static CStringA XmlEscape(const CStringA& s)
+{
+	CStringA r(s);
+	r.Replace("&", "&amp;");
+	r.Replace("<", "&lt;");
+	r.Replace(">", "&gt;");
+	r.Replace("\"", "&quot;");
+	return r;
+}
+
+static CStringA XmlUnescape(const CStringA& s)
+{
+	CStringA r(s);
+	r.Replace("&lt;", "<");
+	r.Replace("&gt;", ">");
+	r.Replace("&quot;", "\"");
+	r.Replace("&apos;", "'");
+	r.Replace("&amp;", "&");
+	r.Trim();
+	return r;
+}
+
+static CStringA OnvifEnvelope(const CStringA& sBody, const CString& sUser, const CString& sPass)
+{
+	CStringA sHeader;
+	if (!sUser.IsEmpty())
+	{
+		// PasswordDigest = Base64(SHA1(nonce + created + password))
+		BYTE nonce[16];
+		for (int i = 0; i < 16; i++)
+			nonce[i] = (BYTE)((::GetTickCount() >> (i % 4)) ^ (rand() & 0xFF) ^ (i * 37));
+		SYSTEMTIME st;
+		::GetSystemTime(&st);
+		CStringA sCreated;
+		sCreated.Format("%04d-%02d-%02dT%02d:%02d:%02dZ", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+		CStringA sPassUtf8(CW2A(CStringW(sPass), CP_UTF8));
+		CStringA sUserUtf8(CW2A(CStringW(sUser), CP_UTF8));
+		CStringA sToHash(CStringA((const char*)nonce, 16) + sCreated + sPassUtf8);
+		BYTE digest[20];
+		if (Sha1Hash((const BYTE*)(LPCSTR)sToHash, (DWORD)sToHash.GetLength(), digest))
+		{
+			sHeader.Format(	"<s:Header><Security s:mustUnderstand=\"1\" xmlns=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd\">"
+							"<UsernameToken><Username>%s</Username>"
+							"<Password Type=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest\">%s</Password>"
+							"<Nonce EncodingType=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary\">%s</Nonce>"
+							"<Created xmlns=\"http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd\">%s</Created>"
+							"</UsernameToken></Security></s:Header>",
+							(LPCSTR)XmlEscape(sUserUtf8),
+							(LPCSTR)Base64Encode(CStringA((const char*)digest, 20)),
+							(LPCSTR)Base64Encode(CStringA((const char*)nonce, 16)),
+							(LPCSTR)sCreated);
+		}
+	}
+	return "<?xml version=\"1.0\" encoding=\"utf-8\"?><s:Envelope xmlns:s=\"http://www.w3.org/2003/05/soap-envelope\">" +
+			sHeader + "<s:Body>" + sBody + "</s:Body></s:Envelope>";
+}
+
+// HTTP POST of a SOAP request, returns the HTTP status (0 on network error) and the answer
+static int OnvifPost(const SOCKADDR_STORAGE& addr, int nAddrLen, int nPort, const CString& sHost, const CStringA& sPath, const CStringA& sEnvelope, CStringA& sAnswer)
+{
+	sAnswer.Empty();
+	SOCKET s = ConnectTimeout(addr, nAddrLen, nPort, 1500);
+	if (s == INVALID_SOCKET)
+		return 0;
+	CStringA sRequest;
+	sRequest.Format("POST %s HTTP/1.0\r\nHost: %s:%d\r\nUser-Agent: ContaCam\r\nContent-Type: application/soap+xml; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+					(LPCSTR)sPath, (LPCSTR)CStringA(sHost), nPort, sEnvelope.GetLength());
+	sRequest += sEnvelope;
+	int nCode = 0;
+	if (::send(s, (LPCSTR)sRequest, sRequest.GetLength(), 0) > 0)
+	{
+		char buf[2048];
+		while (sAnswer.GetLength() < 262144)
+		{
+			int nRead = ::recv(s, buf, sizeof(buf), 0);
+			if (nRead <= 0)
+				break;
+			sAnswer += CStringA(buf, nRead);
+		}
+		if (sAnswer.Left(5) == "HTTP/")
+		{
+			int nSpace = sAnswer.Find(' ');
+			if (nSpace > 0)
+				nCode = atoi((LPCSTR)sAnswer.Mid(nSpace + 1));
+		}
+	}
+	::closesocket(s);
+	return nCode;
+}
+
+// Text of the first element named sName (any namespace prefix) found from nStart, empty if none
+static CStringA XmlElementText(const CStringA& sXml, const CStringA& sName, int nStart = 0)
+{
+	CStringA sLower(sXml);
+	sLower.MakeLower();
+	CStringA sNameLower(sName);
+	sNameLower.MakeLower();
+	int nPos = nStart;
+	while ((nPos = sLower.Find(sNameLower + ">", nPos)) >= 0)
+	{
+		// must be an opening tag: "<name>" or "<prefix:name>"
+		BOOL bOpen = (nPos > 0 && (sLower[nPos - 1] == '<' || (sLower[nPos - 1] == ':' && sLower.ReverseFind('<') >= 0)));
+		if (bOpen && sLower[nPos - 1] == ':')
+		{
+			int nLt = sLower.Left(nPos).ReverseFind('<');
+			bOpen = (nLt >= 0 && sLower[nLt + 1] != '/' && sLower.Mid(nLt, nPos - nLt).Find(' ') < 0);
+		}
+		nPos += sNameLower.GetLength() + 1;
+		if (!bOpen)
+			continue;
+		int nEnd = sXml.Find('<', nPos);
+		if (nEnd < 0)
+			return CStringA();
+		return XmlUnescape(sXml.Mid(nPos, nEnd - nPos));
+	}
+	return CStringA();
+}
+
+// Path and port of an http:// address (nPort is left unchanged if the address has no port)
+static CStringA HttpUrlPath(const CStringA& sUrl, int& nPort)
+{
+	int nScheme = sUrl.Find("://");
+	if (nScheme < 0)
+		return CStringA();
+	int nSlash = sUrl.Find('/', nScheme + 3);
+	CStringA sHostPort(nSlash >= 0 ? sUrl.Mid(nScheme + 3, nSlash - nScheme - 3) : sUrl.Mid(nScheme + 3));
+	int nColon = sHostPort.ReverseFind(':');
+	if (nColon >= 0 && sHostPort.Find(']') < nColon)
+		nPort = atoi((LPCSTR)sHostPort.Mid(nColon + 1));
+	return (nSlash >= 0) ? sUrl.Mid(nSlash) : CStringA("/");
+}
+
+static void OnvifStreams(CScanSink& sink, const CString& sHost, const CString& sUser, const CString& sPass)
+{
+	SOCKADDR_STORAGE addr;
+	int nAddrLen = 0;
+	if (!ResolveHost(sHost, addr, nAddrLen))
+		return;
+	static const int ONVIF_PORTS[] = { 80, 8000, 8080, 8899, 5000, 2020, 888 };
+	for (int p = 0; p < (int)(sizeof(ONVIF_PORTS) / sizeof(ONVIF_PORTS[0])); p++)
+	{
+		if (sink.IsCancelled())
+			return;
+		int nPort = ONVIF_PORTS[p];
+		CString sStatus;
+		sStatus.Format(_T("ONVIF porta %d: perguntando os servi\u00e7os da c\u00e2mera..."), nPort);
+		sink.OnStatus(sStatus);
+		CStringA sAnswer;
+		int nCode = OnvifPost(addr, nAddrLen, nPort, sHost, "/onvif/device_service",
+							OnvifEnvelope("<GetCapabilities xmlns=\"http://www.onvif.org/ver10/device/wsdl\"><Category>Media</Category></GetCapabilities>", sUser, sPass),
+							sAnswer);
+		if (nCode == 0)
+		{
+			sStatus.Format(_T("    ONVIF porta %d: sem resposta"), nPort);
+			sink.OnStatus(sStatus);
+			continue;
+		}
+		CStringA sLower(sAnswer);
+		sLower.MakeLower();
+		if (nCode != 200)
+		{
+			sStatus.Format(_T("    ONVIF porta %d: recusado (HTTP %d%s)"), nPort, nCode,
+							(sLower.Find("notauthorized") >= 0 || nCode == 401) ? _T(", usu\u00e1rio/senha") : _T(""));
+			sink.OnStatus(sStatus);
+			continue;
+		}
+
+		// Media service address (several cameras answer it on another port)
+		int nMediaPort = nPort;
+		CStringA sMediaPath("/onvif/media_service");
+		int nMedia = sLower.Find(":media>");
+		if (nMedia < 0)
+			nMedia = sLower.Find("<media>");
+		if (nMedia >= 0)
+		{
+			CStringA sXAddr(XmlElementText(sAnswer, "XAddr", nMedia));
+			if (!sXAddr.IsEmpty())
+				sMediaPath = HttpUrlPath(sXAddr, nMediaPort);
+		}
+		sStatus.Format(_T("    ONVIF porta %d: c\u00e2mera ONVIF, servi\u00e7o de m\u00eddia na porta %d %s"), nPort, nMediaPort, (LPCTSTR)CString(sMediaPath));
+		sink.OnStatus(sStatus);
+
+		// Profiles
+		nCode = OnvifPost(addr, nAddrLen, nMediaPort, sHost, sMediaPath,
+						OnvifEnvelope("<GetProfiles xmlns=\"http://www.onvif.org/ver10/media/wsdl\"/>", sUser, sPass), sAnswer);
+		CStringArray saTokens;
+		if (nCode == 200)
+		{
+			CStringA sAnsLower(sAnswer);
+			sAnsLower.MakeLower();
+			int nPos = 0;
+			while ((nPos = sAnsLower.Find("token=\"", nPos)) >= 0 && saTokens.GetSize() < 4)
+			{
+				int nLt = sAnsLower.Left(nPos).ReverseFind('<');
+				int nSpace = (nLt >= 0) ? sAnsLower.Find(' ', nLt) : -1;
+				CStringA sTag((nLt >= 0 && nSpace > nLt) ? sAnsLower.Mid(nLt + 1, nSpace - nLt - 1) : CStringA());
+				nPos += 7;
+				int nEnd = sAnswer.Find('"', nPos);
+				if (nEnd < 0)
+					break;
+				if (sTag.Right(8) == "profiles")
+				{
+					CString sToken(XmlUnescape(sAnswer.Mid(nPos, nEnd - nPos)));
+					BOOL bDup = FALSE;
+					for (int t = 0; t < saTokens.GetSize() && !bDup; t++)
+						bDup = (saTokens[t] == sToken);
+					if (!bDup && !sToken.IsEmpty())
+						saTokens.Add(sToken);
+				}
+				nPos = nEnd + 1;
+			}
+		}
+		if (saTokens.GetSize() == 0)
+		{
+			sStatus.Format(_T("    ONVIF: n\u00e3o foi poss\u00edvel ler os perfis de v\u00eddeo (HTTP %d)"), nCode);
+			sink.OnStatus(sStatus);
+			continue;
+		}
+
+		// Stream address of each profile, verified with DESCRIBE and tested with the four transports
+		for (int t = 0; t < saTokens.GetSize(); t++)
+		{
+			if (sink.IsCancelled())
+				return;
+			CStringA sBody;
+			sBody.Format(	"<GetStreamUri xmlns=\"http://www.onvif.org/ver10/media/wsdl\"><StreamSetup>"
+							"<Stream xmlns=\"http://www.onvif.org/ver10/schema\">RTP-Unicast</Stream>"
+							"<Transport xmlns=\"http://www.onvif.org/ver10/schema\"><Protocol>RTSP</Protocol></Transport>"
+							"</StreamSetup><ProfileToken>%s</ProfileToken></GetStreamUri>", (LPCSTR)XmlEscape(CStringA(saTokens[t])));
+			nCode = OnvifPost(addr, nAddrLen, nMediaPort, sHost, sMediaPath, OnvifEnvelope(sBody, sUser, sPass), sAnswer);
+			CString sUri(CString(XmlElementText(sAnswer, "Uri")));
+			sStatus.Format(_T("ONVIF perfil %s: %s"), (LPCTSTR)saTokens[t], sUri.IsEmpty() ? _T("sem endere\u00e7o de v\u00eddeo") : (LPCTSTR)sUri);
+			sink.OnStatus(sStatus);
+			BOOL bRtsp = FALSE;
+			CString sUrlUser, sUrlPass, sUriHost, sPath;
+			int nRtspPort = 0;
+			if (sUri.IsEmpty() || !CHostPortDlg::SplitStreamUrl(sUri, bRtsp, sUrlUser, sUrlPass, sUriHost, nRtspPort, sPath) || !bRtsp)
+				continue;
+			if (nRtspPort <= 0)
+				nRtspPort = RTSP_DEFAULT_PORT;
+			// The camera may announce an internal address: always use the address that was given
+			int nDescribe = RtspDescribe(addr, nAddrLen, sHost, nRtspPort, sPath, sUser, sPass);
+			if (nDescribe != 200)
+			{
+				sStatus.Format(_T("    perfil %s: DESCRIBE respondeu %d"), (LPCTSTR)saTokens[t], nDescribe);
+				sink.OnStatus(sStatus);
+				continue;
+			}
+			CFoundCamera cam;
+			cam.m_sHost = sHost;
+			cam.m_nPort = nRtspPort;
+			cam.m_sType = _T("ONVIF");
+			cam.m_sStreamPath = sPath;
+			CString sMakerName;
+			cam.m_nMode = CCameraScanner::ModeFromRtspPath(sPath, &sMakerName);
+			cam.m_sMaker = _T("ONVIF perfil ") + saTokens[t] + (sMakerName.IsEmpty() ? CString() : _T(" (") + sMakerName + _T(")"));
+			int nDummyPort, nDummyMode;
+			CHostPortDlg::MakeUrl(sHost, nRtspPort, sPath, CVideoDeviceDoc::URL_RTSP, cam.m_sUrl, nDummyPort, nDummyMode);
+			cam.m_sInfo.Format(_T("endere\u00e7o informado pela pr\u00f3pria c\u00e2mera (ONVIF), perfil %s, PORTA RTSP: %d"), (LPCTSTR)saTokens[t], nRtspPort);
+			TestRtspTransports(sink, addr, nAddrLen, cam, sUser, sPass);
+			sink.OnFound(cam);
+		}
+		return; // ONVIF answered on this port: the other ports are the same service
+	}
+}
+
 static UINT AutoFixThreadProc(LPVOID pParam)
 {
 	CAutoFixCtx* pCtx = (CAutoFixCtx*)pParam;
@@ -2153,7 +2442,10 @@ static UINT AutoFixThreadProc(LPVOID pParam)
 				pCtx->m_bFound = TRUE;
 			}
 		}
-		if (!pCtx->m_bFound)
+		// ONVIF first: the camera itself says the address of its streams
+		if (!pCtx->m_bFound || pCtx->m_bCollectAll)
+			OnvifStreams(*pCtx, pCtx->m_sHost, pCtx->m_sUser, pCtx->m_sPass);
+		if (!pCtx->m_bFound || pCtx->m_bCollectAll)
 		{
 			static const int DEFAULT_PORTS[] = { 554, 10554, 8554, 5543, 5544, 555, 7070, 88, 8000, 80, 81, 8080, 8899 };
 			CArray<int, int> aPorts;
