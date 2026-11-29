@@ -11,6 +11,7 @@
 #include "XThemeHelper.h"
 #include "CameraAdvancedSettingsDlg.h"
 #include "DxCapture.h"
+#include "CameraScanDlg.h"
 
 #ifdef _DEBUG
 #define new DEBUG_NEW
@@ -221,6 +222,11 @@ BOOL CVideoDeviceToolBar::Create(CWnd* pParentWnd)
 	dwStyle = GetButtonStyle(CommandToIndex(ID_CAPTURE_RECORD));
 	dwStyle |= BTNS_WHOLEDROPDOWN;
 	SetButtonStyle(CommandToIndex(ID_CAPTURE_RECORD), dwStyle);
+
+	// ID_CAPTURE_SPY: split button, a click searches now, the arrow opens the Spy menu
+	dwStyle = GetButtonStyle(CommandToIndex(ID_CAPTURE_SPY));
+	dwStyle |= BTNS_DROPDOWN;
+	SetButtonStyle(CommandToIndex(ID_CAPTURE_SPY), dwStyle);
 
 	// ID_EDIT_ZONE
 	dwStyle = GetButtonStyle(CommandToIndex(ID_EDIT_ZONE));
@@ -1087,6 +1093,122 @@ void CVideoDeviceChildFrame::OnToolbarDropDown(NMHDR* pNMHDR, LRESULT* pResult)
 			tpm.cbSize = sizeof(tpm);
 			tpm.rcExclude = pNMToolBar->rcButton; // prevent the menu from covering the button
 			pPopup->TrackPopupMenuEx(TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_VERTICAL, pNMToolBar->rcButton.left, pNMToolBar->rcButton.bottom, this, &tpm);
+			break;
+		}
+		case ID_CAPTURE_SPY:
+		{
+			// Spy menu: search now, automatic Spy ON/OFF and the protocols detected for this camera
+			enum { SPY_SEARCH = 1, SPY_AUTO, SPY_LEARN, SPY_CLEAR, SPY_ITEM_BASE = 1000 };
+			CWinApp* pApp = ::AfxGetApp();
+			CMainFrame* pMainFrame = ::AfxGetMainFrame();
+			CString sDevicePathName = pDoc->GetDevicePathName();
+			BOOL bNetCam = (!pDoc->m_pDxCapture && !pDoc->m_sGetFrameVideoHost.IsEmpty() && pDoc->m_nNetworkDeviceTypeMode != CVideoDeviceDoc::CROP_CAMERA);
+			BOOL bRunning = (pDoc->m_bSpyRunning || pMainFrame->IsSpyRunning(sDevicePathName));
+			BOOL bAuto = (pApp->GetProfileInt(_T("HostPortDlg"), _T("AutoSpyUnconnected"), 1) != 0);
+			BOOL bLearn = (pApp->GetProfileInt(_T("HostPortDlg"), _T("AutoSpyLearn"), 1) != 0);
+			CArray<CFoundCamera, const CFoundCamera&> aFound;
+			if (bNetCam)
+				CMainFrame::LoadSpyFound(sDevicePathName, aFound);
+
+			CMenu menu;
+			if (!menu.CreatePopupMenu())
+				break;
+			if (!bNetCam)
+				menu.AppendMenu(MF_STRING, SPY_SEARCH, _T("Procurar câmeras na rede..."));
+			else if (bRunning)
+				menu.AppendMenu(MF_STRING | MF_GRAYED, SPY_SEARCH, _T("Procurando... (aguarde o resultado)"));
+			else
+				menu.AppendMenu(MF_STRING, SPY_SEARCH, _T("Procurar agora (testar portas, fabricantes e protocolos)"));
+			menu.AppendMenu(MF_SEPARATOR);
+			menu.AppendMenu(MF_STRING | (bAuto ? MF_CHECKED : MF_UNCHECKED), SPY_AUTO,
+							bAuto ?	_T("Spy automático: ON  (câmera sem conexão por 2 minutos)") :
+									_T("Spy automático: OFF  (câmera sem conexão por 2 minutos)"));
+			menu.AppendMenu(MF_STRING | (bLearn ? MF_CHECKED : MF_UNCHECKED), SPY_LEARN,
+							bLearn ?	_T("Aprender alternativa ao conectar: ON") :
+										_T("Aprender alternativa ao conectar: OFF"));
+			if (bNetCam)
+			{
+				menu.AppendMenu(MF_SEPARATOR);
+				CString sTitle;
+				sTitle.Format(_T("Protocolos detectados (%d):"), (int)aFound.GetSize());
+				menu.AppendMenu(MF_STRING | MF_GRAYED, 0, sTitle);
+				if (aFound.GetSize() == 0)
+					menu.AppendMenu(MF_STRING | MF_GRAYED, 0, _T("    nenhum ainda: use \"Procurar agora\""));
+				static const LPCTSTR TRANSPORTS[] = {	_T("Automático"),
+														_T("TCP (somente TCP)"),
+														_T("TCP/UDP (TCP primeiro; UDP se falhar)"),
+														_T("UDP (somente UDP)"),
+														_T("Sem (padrão da câmera)") };
+				for (int i = 0 ; i < aFound.GetSize() && i < 30 ; i++)
+				{
+					const CFoundCamera& cam = aFound[i];
+					BOOL bInUse = (CMainFrame::SpyFoundDevicePathName(cam) == sDevicePathName);
+					CString sPath(cam.m_sStreamPath);
+					if (sPath.GetLength() > 45)
+						sPath = sPath.Left(42) + _T("...");
+					CString sItem;
+					sItem.Format(_T("%s  porta %d  -  %s  %s%s"),
+								cam.m_sType.IsEmpty() ? _T("RTSP") : (LPCTSTR)cam.m_sType,
+								cam.m_nPort,
+								cam.m_sMaker.IsEmpty() ? _T("Automático") : (LPCTSTR)cam.m_sMaker,
+								(LPCTSTR)sPath,
+								bInUse ? _T("   (em uso)") : _T(""));
+					sItem.Replace(_T("&"), _T("&&"));
+					UINT uiFlags = MF_STRING | (bInUse ? MF_CHECKED : MF_UNCHECKED) | (bRunning ? MF_GRAYED : 0);
+					if (cam.m_sType == _T("HTTP") || cam.m_sUrl.IsEmpty())
+						menu.AppendMenu(uiFlags, SPY_ITEM_BASE + i * 10, sItem); // HTTP: no RTSP transport
+					else
+					{
+						// RTSP: choose the transport to apply it with
+						CMenu sub;
+						if (!sub.CreatePopupMenu())
+							continue;
+						for (int t = 0 ; t < 5 ; t++)
+							sub.AppendMenu(MF_STRING, SPY_ITEM_BASE + i * 10 + t, CString(_T("Aplicar com transporte: ")) + TRANSPORTS[t]);
+						menu.AppendMenu(MF_POPUP | uiFlags, (UINT_PTR)sub.Detach(), sItem);
+					}
+				}
+				if (aFound.GetSize() > 0)
+				{
+					menu.AppendMenu(MF_SEPARATOR);
+					menu.AppendMenu(MF_STRING | (bRunning ? MF_GRAYED : 0), SPY_CLEAR, _T("Limpar lista de protocolos detectados"));
+				}
+			}
+
+			GetToolBar()->ClientToScreen(&(pNMToolBar->rcButton));
+			TPMPARAMS tpm;
+			tpm.cbSize = sizeof(tpm);
+			tpm.rcExclude = pNMToolBar->rcButton; // prevent the menu from covering the button
+			UINT uiCmd = (UINT)menu.TrackPopupMenuEx(TPM_LEFTBUTTON | TPM_RIGHTBUTTON | TPM_VERTICAL | TPM_RETURNCMD | TPM_NONOTIFY,
+													pNMToolBar->rcButton.left, pNMToolBar->rcButton.bottom, this, &tpm);
+			if (uiCmd == SPY_SEARCH)
+				PostMessage(WM_COMMAND, ID_CAPTURE_SPY, 0);
+			else if (uiCmd == SPY_AUTO)
+				pApp->WriteProfileInt(_T("HostPortDlg"), _T("AutoSpyUnconnected"), bAuto ? 0 : 1);
+			else if (uiCmd == SPY_LEARN)
+				pApp->WriteProfileInt(_T("HostPortDlg"), _T("AutoSpyLearn"), bLearn ? 0 : 1);
+			else if (uiCmd == SPY_CLEAR)
+				CMainFrame::ClearSpyFound(sDevicePathName);
+			else if (uiCmd >= SPY_ITEM_BASE && !pDoc->m_bClosing)
+			{
+				int i = (int)(uiCmd - SPY_ITEM_BASE) / 10;
+				int t = (int)(uiCmd - SPY_ITEM_BASE) % 10;
+				if (i >= 0 && i < aFound.GetSize())
+				{
+					CString sMsg;
+					sMsg.Format(_T("Aplicar esta configuração em \"%s\"?\n\n%s porta %d - %s\n%s\n\nA câmera será reaberta com ela (as gravações não são apagadas)."),
+								pDoc->GetAssignedDeviceName(), aFound[i].m_sType, aFound[i].m_nPort, aFound[i].m_sMaker,
+								aFound[i].m_sUrl.IsEmpty() ? aFound[i].m_sStreamPath : aFound[i].m_sUrl);
+					if (::AfxMessageBox(sMsg, MB_YESNO | MB_ICONQUESTION) == IDYES)
+					{
+						int nRes = pMainFrame->ApplyFoundCamera(sDevicePathName, aFound[i], pDoc->m_sHttpGetFrameUsername, pDoc->m_sHttpGetFramePassword, t - 1);
+						if (nRes == 2)
+							::AfxMessageBox(_T("Essa já é a configuração em uso nesta câmera."), MB_OK | MB_ICONINFORMATION);
+						else if (nRes == 0)
+							::AfxMessageBox(_T("Não foi possível abrir a câmera com essa configuração."), MB_OK | MB_ICONWARNING);
+					}
+				}
+			}
 			break;
 		}
 		case ID_EDIT_ZONE:

@@ -5836,11 +5836,8 @@ void CVideoDeviceDoc::OnCaptureSpy()
 	pCtx->m_nOldMode = (int)m_nNetworkDeviceTypeMode;
 	pCtx->m_sUser = m_sHttpGetFrameUsername;
 	pCtx->m_sPass = m_sHttpGetFramePassword;
-	pCtx->m_sFallbackUrl = ::AfxGetApp()->GetProfileString(pCtx->m_sDevicePathName, _T("AutoSpyFallbackUrl"), _T(""));
-	pCtx->m_sFallbackPath = ::AfxGetApp()->GetProfileString(pCtx->m_sDevicePathName, _T("AutoSpyFallbackPath"), _T(""));
-	pCtx->m_nFallbackPort = ::AfxGetApp()->GetProfileInt(pCtx->m_sDevicePathName, _T("AutoSpyFallbackPort"), 0);
-	pCtx->m_nFallbackMode = ::AfxGetApp()->GetProfileInt(pCtx->m_sDevicePathName, _T("AutoSpyFallbackMode"), -1);
 	pCtx->m_bSilentApply = TRUE;
+	pCtx->m_bCollectAll = TRUE; // full search: fills the list of detected protocols of the Spy button menu
 	if (!::PostMessage(::AfxGetMainFrame()->GetSafeHwnd(), WM_THREADSAFE_AUTOFIX_START, 1, (LPARAM)pCtx))
 	{
 		delete pCtx;
@@ -5850,7 +5847,7 @@ void CVideoDeviceDoc::OnCaptureSpy()
 	// Immediate feedback: the button stays pressed and the status bar says what is happening
 	m_bSpyRunning = TRUE;
 	CString sMsg;
-	sMsg.Format(_T("Spy: procurando a configura\u00e7\u00e3o de \"%s\" (%s)... isso pode levar alguns minutos."),
+	sMsg.Format(_T("Spy: testando portas, fabricantes e protocolos de \"%s\" (%s)... isso pode levar alguns minutos."),
 				GetAssignedDeviceName(), m_sGetFrameVideoHost);
 	::AfxGetMainFrame()->StatusText(sMsg);
 }
@@ -8312,6 +8309,7 @@ void CVideoDeviceDoc::ProcessI420Frame(LPBYTE pData, DWORD dwSize, LONGLONG llPt
 				// cameras/DVR channels many full scans ran at the same time against the same device,
 				// making the program (and the DVR) slow. The main frame also runs them one at a time
 				if (!m_pDxCapture && !m_sGetFrameVideoHost.IsEmpty() && m_nNetworkDeviceTypeMode != CROP_CAMERA && !((CUImagerApp*)::AfxGetApp())->m_bServiceProcess &&
+					::AfxGetApp()->GetProfileInt(_T("HostPortDlg"), _T("AutoSpyLearn"), 1) != 0 &&
 					::AfxGetApp()->GetProfileInt(GetDevicePathName(), _T("AutoSpyLearnDone"), 0) == 0 &&
 					::AfxGetApp()->GetProfileString(GetDevicePathName(), _T("AutoSpyFallbackUrl"), _T("")).IsEmpty() &&
 					::AfxGetApp()->GetProfileInt(GetDevicePathName(), _T("AutoSpyFallbackMode"), -1) < 0)

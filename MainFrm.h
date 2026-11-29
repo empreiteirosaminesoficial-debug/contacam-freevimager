@@ -67,6 +67,7 @@ class CBatchProcDlg;
 class CDib;
 #ifdef VIDEODEVICEDOC
 class CVideoDeviceDoc;
+class CFoundCamera;
 #endif
 
 class CMainFrame : public CMDIFrameWnd, public CTwain
@@ -166,6 +167,14 @@ public:
 	void RemoveCamera(const CString& sDevicePathName, CWnd* pFrame);
 	void CropResolveLinks();
 	void CropUpdateSourcePath(const CString& sOldPath, const CString& sNewPath);	// persistently redirect open crop cameras to a replacement source
+
+	// Spy results of a camera (listed in the menu of the arrow of the camera's Spy button)
+	static void LoadSpyFound(const CString& sDevicePathName, CArray<CFoundCamera, const CFoundCamera&>& aFound);
+	static void SaveSpyFound(const CString& sDevicePathName, const CArray<CFoundCamera, const CFoundCamera&>& aFound);
+	static void ClearSpyFound(const CString& sDevicePathName);
+	static CString SpyFoundDevicePathName(const CFoundCamera& cam);
+	int ApplyFoundCamera(const CString& sDevicePathName, const CFoundCamera& cam, const CString& sUser, const CString& sPass, int nTransport = -1); // 0 failed, 1 applied, 2 already in use
+	BOOL IsSpyRunning(const CString& sDevicePathName) { return FindAutoFixRunning(sDevicePathName) >= 0; };
 #endif
 
 // Overrides

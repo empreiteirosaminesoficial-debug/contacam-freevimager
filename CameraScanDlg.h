@@ -143,12 +143,24 @@ void StartAutoScan(CAutoScanCtx* pCtx); // deletes pCtx if the thread cannot be 
 class CAutoFixCtx : public CScanSink
 {
 public:
-	CAutoFixCtx() { m_nOldPort = 0; m_nOldMode = -1; m_nFallbackPort = 0; m_nFallbackMode = -1; m_hNotify = NULL; m_bCancel = FALSE; m_bFound = FALSE; m_bSilentApply = FALSE; m_bSkipOld = FALSE; m_bLearnOnly = FALSE; m_bAutomatic = FALSE; };
+	CAutoFixCtx() { m_nOldPort = 0; m_nOldMode = -1; m_nFallbackPort = 0; m_nFallbackMode = -1; m_hNotify = NULL; m_bCancel = FALSE; m_bFound = FALSE; m_bSilentApply = FALSE; m_bSkipOld = FALSE; m_bLearnOnly = FALSE; m_bAutomatic = FALSE; m_bCollectAll = FALSE; };
 	virtual int GetSkipMode(int nPort) { return (m_bSkipOld && nPort == m_nOldPort) ? m_nOldMode : -1; };
-	virtual void OnFound(const CFoundCamera& cam) { if (!m_bFound && (!cam.m_sUrl.IsEmpty() || cam.m_nMode >= 0)) { m_Result = cam; m_bFound = TRUE; } };
+	virtual void OnFound(const CFoundCamera& cam)
+	{
+		if (cam.m_sUrl.IsEmpty() && cam.m_nMode < 0)
+			return; // open port without a usable stream
+		if (!m_bFound) { m_Result = cam; m_bFound = TRUE; }
+		for (int i = 0 ; i < m_aFound.GetSize() ; i++)
+		{
+			if (m_aFound[i].m_nPort == cam.m_nPort && m_aFound[i].m_nMode == cam.m_nMode && m_aFound[i].m_sUrl == cam.m_sUrl)
+				return;
+		}
+		m_aFound.Add(cam);
+	};
 	virtual void OnStatus(const CString& sStatus) { ; };
-	// Stops at the first combination that works (before it kept testing every port and maker after finding one)
-	virtual BOOL IsCancelled() { return m_bCancel || m_bFound; };
+	// Automatic searches stop at the first combination that works; the Spy button (m_bCollectAll)
+	// tests all of them to fill the list of detected protocols
+	virtual BOOL IsCancelled() { return m_bCancel || (m_bFound && !m_bCollectAll); };
 	virtual DWORD GetBatchDelayMs() { return 150; };
 
 	CString m_sDevicePathName;	// the camera that does not connect
@@ -169,6 +181,8 @@ public:
 	BOOL m_bSilentApply;	// manual Spy action: apply immediately without asking
 	BOOL m_bLearnOnly;	// registration-time probe: save a working alternative without changing the camera
 	BOOL m_bAutomatic;	// timeout recovery: apply silently and preserve linked crop cameras
+	BOOL m_bCollectAll;	// test every combination instead of stopping at the first one
+	CArray<CFoundCamera, const CFoundCamera&> m_aFound;	// every combination that responded
 };
 
 BOOL StartAutoFix(CAutoFixCtx* pCtx); // deletes pCtx and returns FALSE if the thread cannot be started
