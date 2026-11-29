@@ -329,7 +329,7 @@ static void GetAuthChallenges(const CStringA& sResponse, CStringA& sDigest, CStr
 	}
 }
 
-static CStringA BuildDigestAuth(const CStringA& sChallenge, const CStringA& sUser, const CStringA& sPass, const CStringA& sUri)
+static CStringA BuildDigestAuth(const CStringA& sChallenge, const CStringA& sUser, const CStringA& sPass, const CStringA& sUri, const char* pszMethod = "DESCRIBE")
 {
 	CStringA sRealm(GetQuotedParam(sChallenge, "realm"));
 	CStringA sNonce(GetQuotedParam(sChallenge, "nonce"));
@@ -337,7 +337,7 @@ static CStringA BuildDigestAuth(const CStringA& sChallenge, const CStringA& sUse
 	CStringA sOpaque(GetQuotedParam(sChallenge, "opaque"));
 	CMD5 md5;
 	CStringA sHa1(Md5Hex(md5, sUser + ":" + sRealm + ":" + sPass));
-	CStringA sHa2(Md5Hex(md5, "DESCRIBE:" + sUri));
+	CStringA sHa2(Md5Hex(md5, CStringA(pszMethod) + ":" + sUri));
 	CStringA sAuth;
 	if (sQop.Find("auth") >= 0)
 	{
@@ -431,6 +431,219 @@ static int RtspDescribe(const SOCKADDR_STORAGE& addr,
 	else
 		return nCode;
 	return RtspRequest(addr, nAddrLen, nPort, BuildDescribe(sUri, 2, sAuth), sResponse);
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// RTSP transport test: DESCRIBE + SETUP on the same connection, in the
+// sequence TCP/UDP, TCP, UDP, Sem (camera default). Nothing is played: a
+// TEARDOWN closes the session right after a successful SETUP
+
+// One request/answer on an open RTSP connection, the answer includes the body (Content-Length)
+static int RtspTransact(SOCKET s, const CStringA& sRequest, CStringA& sResponse)
+{
+	sResponse.Empty();
+	if (::send(s, (LPCSTR)sRequest, sRequest.GetLength(), 0) <= 0)
+		return 0;
+	char buf[2048];
+	while (sResponse.GetLength() < 65536)
+	{
+		int nHeaderEnd = sResponse.Find("\r\n\r\n");
+		if (nHeaderEnd >= 0)
+		{
+			CStringA sLower(sResponse.Left(nHeaderEnd));
+			sLower.MakeLower();
+			int nLen = 0;
+			int nPos = sLower.Find("content-length:");
+			if (nPos >= 0)
+				nLen = atoi((LPCSTR)sLower.Mid(nPos + 15));
+			if (sResponse.GetLength() >= nHeaderEnd + 4 + nLen)
+				break;
+		}
+		int nRead = ::recv(s, buf, sizeof(buf), 0);
+		if (nRead <= 0)
+			break;
+		sResponse += CStringA(buf, nRead);
+	}
+	if (sResponse.Left(5) != "RTSP/")
+		return 0;
+	int nSpace = sResponse.Find(' ');
+	return (nSpace > 0) ? atoi((LPCSTR)sResponse.Mid(nSpace + 1)) : 0;
+}
+
+// Value of a header (pszName in lower case, without colon), up to the first ';' if bCutParams
+static CStringA GetRtspHeader(const CStringA& sResponse, const char* pszName, BOOL bCutParams)
+{
+	int nHeaderEnd = sResponse.Find("\r\n\r\n");
+	CStringA sHeaders(nHeaderEnd >= 0 ? sResponse.Left(nHeaderEnd) : sResponse);
+	CStringA sLower(sHeaders);
+	sLower.MakeLower();
+	CStringA sKey("\r\n");
+	sKey += pszName;
+	sKey += ":";
+	int nPos = sLower.Find(sKey);
+	if (nPos < 0)
+		return CStringA();
+	nPos += sKey.GetLength();
+	int nEnd = sHeaders.Find("\r\n", nPos);
+	if (nEnd < 0)
+		nEnd = sHeaders.GetLength();
+	CStringA sValue(sHeaders.Mid(nPos, nEnd - nPos));
+	if (bCutParams && sValue.Find(';') >= 0)
+		sValue = sValue.Left(sValue.Find(';'));
+	sValue.Trim();
+	return sValue;
+}
+
+// Control URL of the video track from the SDP of the DESCRIBE answer
+static CStringA GetVideoControlUrl(const CStringA& sResponse, const CStringA& sRequestUri)
+{
+	CStringA sBase(GetRtspHeader(sResponse, "content-base", FALSE));
+	if (sBase.IsEmpty())
+		sBase = GetRtspHeader(sResponse, "content-location", FALSE);
+	if (sBase.IsEmpty())
+		sBase = sRequestUri;
+	int nHeaderEnd = sResponse.Find("\r\n\r\n");
+	CStringA sSdp(nHeaderEnd >= 0 ? sResponse.Mid(nHeaderEnd + 4) : CStringA());
+	CStringA sSdpLower(sSdp);
+	sSdpLower.MakeLower();
+	int nMedia = sSdpLower.Find("m=video");
+	if (nMedia < 0)
+		nMedia = sSdpLower.Find("m=");
+	if (nMedia < 0)
+		return sBase;
+	int nNextMedia = sSdpLower.Find("\nm=", nMedia + 2);
+	int nControl = sSdpLower.Find("a=control:", nMedia);
+	if (nControl < 0 || (nNextMedia >= 0 && nControl > nNextMedia))
+		return sBase;
+	nControl += 10;
+	int nEnd = sSdp.Find('\n', nControl);
+	if (nEnd < 0)
+		nEnd = sSdp.GetLength();
+	CStringA sControl(sSdp.Mid(nControl, nEnd - nControl));
+	sControl.Trim();
+	if (sControl.IsEmpty() || sControl == "*")
+		return sBase;
+	CStringA sControlLower(sControl);
+	sControlLower.MakeLower();
+	if (sControlLower.Left(7) == "rtsp://" || sControlLower.Left(8) == "rtsps://")
+		return sControl;
+	if (sBase.Right(1) == "/")
+		return sBase + sControl;
+	return sBase + "/" + sControl;
+}
+
+static CStringA BuildRtspAuth(const CStringA& sDigest, const CStringA& sBasicAuth, const CStringA& sUser, const CStringA& sPass, const CStringA& sUri, const char* pszMethod)
+{
+	if (!sDigest.IsEmpty())
+		return BuildDigestAuth(sDigest, sUser, sPass, sUri, pszMethod);
+	return sBasicAuth;
+}
+
+// nTransport: 0 TCP/UDP, 1 TCP, 2 UDP, 3 Sem (camera default). Returns the RTSP code of the SETUP
+// (200 = accepted), 0 if the connection or the DESCRIBE failed
+static int RtspTestTransport(	const SOCKADDR_STORAGE& addr, int nAddrLen, int nPort, const CString& sUrl,
+								const CString& sUser, const CString& sPass, int nTransport)
+{
+	static const char* TRANSPORT_HEADERS[] = {
+		"RTP/AVP/TCP;unicast;interleaved=0-1,RTP/AVP;unicast;client_port=50000-50001",	// TCP/UDP: TCP first, UDP if refused
+		"RTP/AVP/TCP;unicast;interleaved=0-1",											// TCP only
+		"RTP/AVP;unicast;client_port=50000-50001",										// UDP only
+		"RTP/AVP" };																	// Sem: the camera chooses
+	if (nTransport < 0 || nTransport > 3)
+		return 0;
+	SOCKET s = ConnectTimeout(addr, nAddrLen, nPort, 1500);
+	if (s == INVALID_SOCKET)
+		return 0;
+	CStringA sUri(sUrl);
+	CStringA sUserA(sUser);
+	CStringA sPassA(sPass);
+	CStringA sDigest, sBasic, sBasicAuth, sResponse, sRequest;
+	int nCSeq = 1;
+
+	// DESCRIBE (with authentication if asked)
+	int nCode = RtspTransact(s, BuildDescribe(sUri, nCSeq++, CStringA()), sResponse);
+	if (nCode == 401 && !sUser.IsEmpty())
+	{
+		GetAuthChallenges(sResponse, sDigest, sBasic);
+		if (sDigest.IsEmpty() && !sBasic.IsEmpty())
+			sBasicAuth = "Basic " + Base64Encode(sUserA + ":" + sPassA);
+		nCode = RtspTransact(s, BuildDescribe(sUri, nCSeq++, BuildRtspAuth(sDigest, sBasicAuth, sUserA, sPassA, sUri, "DESCRIBE")), sResponse);
+	}
+	if (nCode != 200)
+	{
+		::closesocket(s);
+		return 0;
+	}
+
+	// SETUP of the video track with the transport to test
+	CStringA sControl(GetVideoControlUrl(sResponse, sUri));
+	CStringA sDescribeResponse(sResponse);
+	for (int nTry = 0; nTry < 2; nTry++)
+	{
+		sRequest.Format("SETUP %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: ContaCam\r\nTransport: %s\r\n",
+						(LPCSTR)sControl, nCSeq++, TRANSPORT_HEADERS[nTransport]);
+		CStringA sAuth(BuildRtspAuth(sDigest, sBasicAuth, sUserA, sPassA, sControl, "SETUP"));
+		if (!sAuth.IsEmpty())
+			sRequest += "Authorization: " + sAuth + "\r\n";
+		sRequest += "\r\n";
+		nCode = RtspTransact(s, sRequest, sResponse);
+		if (nCode != 401 || sUser.IsEmpty() || nTry > 0)
+			break;
+		GetAuthChallenges(sResponse, sDigest, sBasic); // new nonce
+		if (sDigest.IsEmpty() && !sBasic.IsEmpty())
+			sBasicAuth = "Basic " + Base64Encode(sUserA + ":" + sPassA);
+	}
+
+	// Close the session that has just been created
+	if (nCode == 200)
+	{
+		CStringA sSession(GetRtspHeader(sResponse, "session", TRUE));
+		sRequest.Format("TEARDOWN %s RTSP/1.0\r\nCSeq: %d\r\nUser-Agent: ContaCam\r\n", (LPCSTR)sUri, nCSeq++);
+		if (!sSession.IsEmpty())
+			sRequest += "Session: " + sSession + "\r\n";
+		CStringA sAuth(BuildRtspAuth(sDigest, sBasicAuth, sUserA, sPassA, sUri, "TEARDOWN"));
+		if (!sAuth.IsEmpty())
+			sRequest += "Authorization: " + sAuth + "\r\n";
+		sRequest += "\r\n";
+		CStringA sDummy;
+		RtspTransact(s, sRequest, sDummy);
+	}
+	::closesocket(s);
+	return nCode;
+}
+
+static const LPCTSTR SPY_TRANSPORT_NAMES[] = { _T("TCP/UDP"), _T("TCP"), _T("UDP"), _T("Sem") };
+
+// Tests the found RTSP configuration with the four transports (in this order) and records the result
+static void TestRtspTransports(CScanSink& sink, const SOCKADDR_STORAGE& addr, int nAddrLen, CFoundCamera& cam, const CString& sUser, const CString& sPass)
+{
+	if (cam.m_sUrl.IsEmpty() || sink.IsCancelled())
+		return;
+	cam.m_nTransportMask = 0;
+	CString sSummary;
+	for (int t = 0; t < 4; t++)
+	{
+		if (sink.IsCancelled())
+			break;
+		CString sTest;
+		sTest.Format(_T("RTSP porta %d (%s): testando transporte %s..."), cam.m_nPort, cam.m_sMaker.IsEmpty() ? _T("Autom\u00e1tico") : (LPCTSTR)cam.m_sMaker, SPY_TRANSPORT_NAMES[t]);
+		sink.OnStatus(sTest);
+		int nCode = RtspTestTransport(addr, nAddrLen, cam.m_nPort, cam.m_sUrl, sUser, sPass, t);
+		CString sResult;
+		if (nCode == 200)
+		{
+			cam.m_nTransportMask |= (1 << t);
+			sResult.Format(_T("    transporte %s: OK"), SPY_TRANSPORT_NAMES[t]);
+		}
+		else if (nCode == 0)
+			sResult.Format(_T("    transporte %s: sem resposta"), SPY_TRANSPORT_NAMES[t]);
+		else
+			sResult.Format(_T("    transporte %s: recusado (c\u00f3digo %d)"), SPY_TRANSPORT_NAMES[t], nCode);
+		sink.OnStatus(sResult);
+		sSummary += (sSummary.IsEmpty() ? _T("") : _T(", ")) + CString(SPY_TRANSPORT_NAMES[t]) + (nCode == 200 ? _T(" OK") : _T(" falhou"));
+	}
+	if (!sSummary.IsEmpty())
+		cam.m_sInfo += _T(", transportes: ") + sSummary;
 }
 
 // Value of the Server header answered to an RTSP OPTIONS request (brand hint), empty if none
@@ -1482,6 +1695,22 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 			::Sleep(sink.GetBatchDelayMs());
 	}
 
+	// With a single address (camera Spy) tell which ports are open
+	if (nHostCount == 1)
+	{
+		CString sOpen;
+		for (int p = 0; p < nPortCount; p++)
+		{
+			if (aOpenMask[0] & ((DWORD)1 << p))
+			{
+				CString sPort;
+				sPort.Format(_T(" %d"), aPorts[p]);
+				sOpen += sPort;
+			}
+		}
+		sink.OnStatus(sOpen.IsEmpty() ? CString(_T("Nenhuma das portas testadas est\u00e1 aberta")) : _T("Portas abertas:") + sOpen);
+	}
+
 	// Cameras announcing themselves (UPnP, mDNS)
 	CMapStringToString mapNet;
 	sink.OnStatus(_T("Procurando an\u00fancios UPnP e mDNS..."));
@@ -1509,6 +1738,14 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 				continue;
 			int nPort = aPorts[p];
 			int nProto = ProbeTcpPort(addr, nAddrLen, nPort, sHostA);
+			if (nHostCount == 1)
+			{
+				CString sProto;
+				sProto.Format(_T("Porta %d: %s"), nPort,	nProto == 1 ? _T("RTSP") :
+															nProto == 2 ? _T("HTTP") :
+															nProto == 0 ? _T("aberta, servi\u00e7o n\u00e3o identificado") : _T("sem resposta de v\u00eddeo"));
+				sink.OnStatus(sProto);
+			}
 			if (nProto == 2)
 			{
 				// HTTP port: alternate through the motion jpeg / snapshots entries of the camera maker list
@@ -1523,6 +1760,12 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 					for (int mi = 0; !bModeSelected && mi < paMakerModes->GetSize(); ++mi)
 						if ((*paMakerModes)[mi] == HTTP_MAKERS[m].m_nMode) bModeSelected = TRUE;
 					if (!bModeSelected) continue;
+					if (nHostCount == 1)
+					{
+						CString sTest;
+						sTest.Format(_T("HTTP porta %d: testando %s (%s)"), nPort, HTTP_MAKERS[m].m_sName, HTTP_MAKERS[m].m_sPath);
+						sink.OnStatus(sTest);
+					}
 					if (HttpProbeImage(addr, nAddrLen, nPort, sHost, HTTP_MAKERS[m].m_sPath, sUser, sPass))
 					{
 						CFoundCamera cam;
@@ -1551,9 +1794,9 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 				cam.m_sType = _T("TCP aberto");
 				cam.m_nMode = -1;
 				if (nPort == 443)
-					cam.m_sInfo = _T("TLS/HTTPS provável; ContaCam não confirmou vídeo nessa porta");
+					cam.m_sInfo = _T("TLS/HTTPS prov\u00e1vel; ContaCam n\u00e3o confirmou v\u00eddeo nessa porta");
 				else
-					cam.m_sInfo = _T("porta aceita conexão, mas serviço/vídeo não identificado");
+					cam.m_sInfo = _T("porta aceita conex\u00e3o, mas servi\u00e7o/v\u00eddeo n\u00e3o identificado");
 				sink.OnFound(cam);
 				continue;
 			}
@@ -1584,6 +1827,12 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 					if (sink.GetSkipMode(nPort) == nSelectedMode) continue;
 					BOOL bCredentialAlreadyAdded = FALSE;
 					sMakerPath = CVideoDeviceDoc::GetRtspPathAndQuery((CVideoDeviceDoc::NetworkDeviceTypeMode)nSelectedMode, TRUE, sUser, sPass, bCredentialAlreadyAdded);
+					if (nHostCount == 1 && !sMakerPath.IsEmpty())
+					{
+						CString sTest;
+						sTest.Format(_T("RTSP porta %d: testando %s"), nPort, sSelectedName);
+						sink.OnStatus(sTest);
+					}
 					if (!sMakerPath.IsEmpty() && RtspDescribe(addr, nAddrLen, sHost, nPort, sMakerPath, sUser, sPass) == 200)
 					{
 						bMakerFound = TRUE;
@@ -1592,19 +1841,27 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 						int nDummyPort, nDummyMode;
 						CHostPortDlg::MakeUrl(sHost, nPort, sMakerPath, CVideoDeviceDoc::URL_RTSP, found.m_sUrl, nDummyPort, nDummyMode);
 						found.m_sInfo.Format(_T("fabricante/caminho: %s, protocolo: RTSP, PORTA: %d, DESCRIBE respondeu"), sSelectedName, nPort);
+						TestRtspTransports(sink, addr, nAddrLen, found, sUser, sPass);
 						sink.OnFound(found); nFound++;
 					}
 				}
 				if (!bMakerFound && bHasRtspMode)
 				{
+					if (nHostCount == 1)
+					{
+						CString sTest;
+						sTest.Format(_T("RTSP porta %d: nenhum fabricante respondeu, procurando o caminho automaticamente"), nPort);
+						sink.OnStatus(sTest);
+					}
 					int nFallback = FindRtspPath(addr, nAddrLen, sHost, nPort, sUser, sPass, CString(), sink, sMakerPath);
 					if (nFallback <= 0) continue;
 					nSelectedMode = ModeFromRtspPath(sMakerPath, &sSelectedName);
-					if (sSelectedName.IsEmpty()) sSelectedName = _T("Automático");
+					if (sSelectedName.IsEmpty()) sSelectedName = _T("Autom\u00e1tico");
 					cam.m_nMode = nSelectedMode; cam.m_sMaker = sSelectedName; cam.m_sStreamPath = sMakerPath;
 					int nDummyPort, nDummyMode;
 					CHostPortDlg::MakeUrl(sHost, nPort, sMakerPath, CVideoDeviceDoc::URL_RTSP, cam.m_sUrl, nDummyPort, nDummyMode);
 					cam.m_sInfo.Format(_T("caminho encontrado automaticamente, protocolo: RTSP, PORTA: %d"), nPort);
+					TestRtspTransports(sink, addr, nAddrLen, cam, sUser, sPass);
 					sink.OnFound(cam); nFound++;
 				}
 				continue;
@@ -1619,6 +1876,7 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 				int nDummyMode;
 				CHostPortDlg::MakeUrl(sHost, nPort, sPath, CVideoDeviceDoc::URL_RTSP, cam.m_sUrl, nDummyPort, nDummyMode);
 				cam.m_nMode = ModeFromRtspPath(sPath, &cam.m_sMaker);
+				cam.m_sStreamPath = sPath;
 				cam.m_sInfo = _T("caminho ") + sPath;
 				if (nRes == 2)
 					cam.m_sInfo += _T(" (a c\u00e2mera responde a qualquer caminho, stream principal estimado)");
@@ -1650,6 +1908,8 @@ void CCameraScanner::ScanRange(	CScanSink& sink,
 			if (mapNet.Lookup(sHost, sNet))
 				cam.m_sInfo += _T(", ") + sNet;
 			cam.m_sInfo.AppendFormat(_T(", protocolo: RTSP/TCP, PORTA: %d"), nPort);
+			if (nRes == 1 || nRes == 2)
+				TestRtspTransports(sink, addr, nAddrLen, cam, sUser, sPass);
 			mapReported[sHost] = _T("1");
 			sink.OnFound(cam);
 			nFound++;
@@ -1861,6 +2121,7 @@ static UINT AutoFixThreadProc(LPVOID pParam)
 		// Try the learned alternative first; if it no longer responds, discover another one.
 		if (!pCtx->m_sFallbackUrl.IsEmpty())
 		{
+			pCtx->OnStatus(_T("Testando a configura\u00e7\u00e3o alternativa salva: ") + pCtx->m_sFallbackUrl);
 			BOOL bRtsp = FALSE;
 			CString sUrlUser, sUrlPass, sHost, sPath;
 			int nPort = 0;
@@ -1910,9 +2171,21 @@ static UINT AutoFixThreadProc(LPVOID pParam)
 				aModes.Add((int)aAllModes[i].m_dwMode);
 				saNames.Add(aAllModes[i].m_sMode);
 			}
+			CString sPorts;
+			for (int i = 0; i < aPorts.GetSize(); i++)
+			{
+				CString sPort;
+				sPort.Format(_T(" %d"), aPorts[i]);
+				sPorts += sPort;
+			}
+			CString sStart;
+			sStart.Format(_T("Testando %d portas em %s:%s  (%d fabricantes/protocolos por porta)"), (int)aPorts.GetSize(), pCtx->m_sHost, sPorts, (int)aModes.GetSize());
+			pCtx->OnStatus(sStart);
 			CCameraScanner::ScanRange(*pCtx, dwIp, dwIp, aPorts, -1, CString(), pCtx->m_sUser, pCtx->m_sPass, &aModes, &saNames);
 		}
 	}
+	else
+		pCtx->OnStatus(_T("O endere\u00e7o ") + pCtx->m_sHost + _T(" n\u00e3o \u00e9 da rede local: o Spy s\u00f3 testa c\u00e2meras da rede local."));
 	if (!pCtx->m_hNotify || !::PostMessage(pCtx->m_hNotify, WM_THREADSAFE_AUTOFIX_DONE, 0, (LPARAM)pCtx))
 		delete pCtx;
 	return 0;
@@ -1926,6 +2199,96 @@ BOOL StartAutoFix(CAutoFixCtx* pCtx)
 		return FALSE;
 	}
 	return TRUE;
+}
+
+/////////////////////////////////////////////////////////////////////////////
+// Window with the tests of the camera Spy
+
+BEGIN_MESSAGE_MAP(CSpyProgressWnd, CWnd)
+	ON_WM_SIZE()
+	ON_WM_TIMER()
+	ON_WM_CLOSE()
+END_MESSAGE_MAP()
+
+#define SPY_PROGRESS_CLOSE_TIMER	1
+#define SPY_PROGRESS_MAX_LINES		1000
+
+BOOL CSpyProgressWnd::Create(CWnd* pOwner, CWnd* pPlaceOver, const CString& sTitle)
+{
+	// Over the top-left corner of the camera picture
+	int nWidth = ::SystemDPIScale(600);
+	int nHeight = ::SystemDPIScale(260);
+	CRect rc(0, 0, nWidth, nHeight);
+	if (pPlaceOver && ::IsWindow(pPlaceOver->GetSafeHwnd()))
+	{
+		CRect rcOver;
+		pPlaceOver->GetWindowRect(&rcOver);
+		int nMargin = ::SystemDPIScale(8);
+		nWidth = min(nWidth, max(rcOver.Width() - 2 * nMargin, ::SystemDPIScale(320)));
+		nHeight = min(nHeight, max(rcOver.Height() - 2 * nMargin, ::SystemDPIScale(160)));
+		rc = CRect(rcOver.left + nMargin, rcOver.top + nMargin, rcOver.left + nMargin + nWidth, rcOver.top + nMargin + nHeight);
+	}
+	LPCTSTR lpszClass = ::AfxRegisterWndClass(CS_DBLCLKS, ::LoadCursor(NULL, IDC_ARROW), (HBRUSH)(COLOR_BTNFACE + 1));
+	if (!CreateEx(WS_EX_TOOLWINDOW, lpszClass, sTitle, WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME, rc, pOwner, 0))
+		return FALSE;
+	CRect rcClient;
+	GetClientRect(&rcClient);
+	if (!m_List.Create(WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL | LBS_NOINTEGRALHEIGHT | LBS_NOSEL, rcClient, this, 1))
+	{
+		DestroyWindow();
+		return FALSE;
+	}
+	m_List.SetFont(CFont::FromHandle((HFONT)::GetStockObject(DEFAULT_GUI_FONT)));
+	m_List.SetHorizontalExtent(::SystemDPIScale(1400));
+	ShowWindow(SW_SHOWNOACTIVATE);
+	return TRUE;
+}
+
+void CSpyProgressWnd::AddLine(const CString& sLine)
+{
+	if (!::IsWindow(m_List.GetSafeHwnd()))
+		return;
+	CString sTime(CTime::GetCurrentTime().Format(_T("%H:%M:%S  ")));
+	if (m_List.GetCount() >= SPY_PROGRESS_MAX_LINES)
+		m_List.DeleteString(0);
+	int nIndex = m_List.AddString(sTime + sLine);
+	if (nIndex >= 0)
+		m_List.SetTopIndex(nIndex);
+}
+
+void CSpyProgressWnd::Finish(const CString& sResult)
+{
+	AddLine(sResult);
+	AddLine(_T("Sequ\u00eancia de testes conclu\u00edda, esta janela fecha em 4 segundos."));
+	if (!m_bFinished)
+	{
+		m_bFinished = TRUE;
+		SetTimer(SPY_PROGRESS_CLOSE_TIMER, 4000, NULL);
+	}
+}
+
+void CSpyProgressWnd::OnSize(UINT nType, int cx, int cy)
+{
+	CWnd::OnSize(nType, cx, cy);
+	if (::IsWindow(m_List.GetSafeHwnd()))
+		m_List.MoveWindow(0, 0, cx, cy);
+}
+
+void CSpyProgressWnd::OnTimer(UINT_PTR nIDEvent)
+{
+	if (nIDEvent == SPY_PROGRESS_CLOSE_TIMER)
+	{
+		KillTimer(SPY_PROGRESS_CLOSE_TIMER);
+		DestroyWindow();
+		return;
+	}
+	CWnd::OnTimer(nIDEvent);
+}
+
+void CSpyProgressWnd::OnClose()
+{
+	// Closing the window only hides the details, the search goes on
+	DestroyWindow();
 }
 
 /////////////////////////////////////////////////////////////////////////////

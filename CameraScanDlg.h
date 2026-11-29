@@ -15,6 +15,8 @@
 #define WM_THREADSAFE_AUTOSCAN_DONE		WM_USER + 761
 #define WM_THREADSAFE_AUTOFIX_START		(WM_USER + 762)
 #define WM_THREADSAFE_AUTOFIX_DONE		(WM_USER + 763)
+// Posted to the main frame by the camera Spy, lParam = new CString("<device path>\t<test detail>")
+#define WM_THREADSAFE_AUTOFIX_STATUS	(WM_USER + 764)
 
 /////////////////////////////////////////////////////////////////////////////
 // One camera (or one DVR channel) found by the scanner
@@ -22,7 +24,7 @@
 class CFoundCamera
 {
 public:
-	CFoundCamera() { m_nPort = 0; m_nMode = -1; };
+	CFoundCamera() { m_nPort = 0; m_nMode = -1; m_nTransportMask = -1; };
 	CString m_sHost;	// IP or hostname
 	int m_nPort;		// RTSP port
 	CString m_sUrl;		// full RTSP URL when available
@@ -31,6 +33,17 @@ public:
 	CString m_sInfo;	// name / hardware reported by ONVIF or additional notes
 	int m_nMode;		// CVideoDeviceDoc::NetworkDeviceTypeMode of the camera maker list, -1 if unknown
 	CString m_sMaker;	// name of the entry of the camera maker list
+	int m_nTransportMask;	// RTSP transports accepted (bit 0 TCP/UDP, bit 1 TCP, bit 2 UDP, bit 3 Sem), -1 not tested
+	// Transport to open the camera with: the first accepted in the order TCP/UDP, TCP, UDP, Sem,
+	// as value of the RTSP transport setting (0 TCP, 1 TCP/UDP, 2 UDP, 3 Sem), -1 if unknown
+	int GetBestTransport() const
+	{
+		if (m_nTransportMask <= 0) return -1;
+		if (m_nTransportMask & 1) return 1;
+		if (m_nTransportMask & 2) return 0;
+		if (m_nTransportMask & 4) return 2;
+		return 3;
+	};
 };
 
 /////////////////////////////////////////////////////////////////////////////
@@ -156,8 +169,20 @@ public:
 				return;
 		}
 		m_aFound.Add(cam);
+		CString sLine;
+		sLine.Format(_T(">>> RESPONDEU: %s porta %d - %s %s"), cam.m_sType.IsEmpty() ? _T("RTSP") : (LPCTSTR)cam.m_sType, cam.m_nPort,
+					cam.m_sMaker.IsEmpty() ? _T("Autom\u00e1tico") : (LPCTSTR)cam.m_sMaker, (LPCTSTR)cam.m_sStreamPath);
+		OnStatus(sLine);
 	};
-	virtual void OnStatus(const CString& sStatus) { ; };
+	// Sends the test detail to the window shown over the camera (not for the background learning)
+	virtual void OnStatus(const CString& sStatus)
+	{
+		if (m_bLearnOnly || !m_hNotify || sStatus.IsEmpty())
+			return;
+		CString* pLine = new CString(m_sDevicePathName + _T("\t") + sStatus);
+		if (!::PostMessage(m_hNotify, WM_THREADSAFE_AUTOFIX_STATUS, 0, (LPARAM)pLine))
+			delete pLine;
+	};
 	// Automatic searches stop at the first combination that works; the Spy button (m_bCollectAll)
 	// tests all of them to fill the list of detected protocols
 	virtual BOOL IsCancelled() { return m_bCancel || (m_bFound && !m_bCollectAll); };
@@ -186,6 +211,27 @@ public:
 };
 
 BOOL StartAutoFix(CAutoFixCtx* pCtx); // deletes pCtx and returns FALSE if the thread cannot be started
+
+/////////////////////////////////////////////////////////////////////////////
+// Small window shown over a camera while the Spy tests it: one line per test,
+// it closes by itself a few seconds after the end of the sequence (self deleting)
+
+class CSpyProgressWnd : public CWnd
+{
+public:
+	CSpyProgressWnd() { m_bFinished = FALSE; };
+	BOOL Create(CWnd* pOwner, CWnd* pPlaceOver, const CString& sTitle);
+	void AddLine(const CString& sLine);
+	void Finish(const CString& sResult);	// last line, then closes after 4 seconds
+protected:
+	CListBox m_List;
+	BOOL m_bFinished;
+	virtual void PostNcDestroy() { delete this; };
+	afx_msg void OnSize(UINT nType, int cx, int cy);
+	afx_msg void OnTimer(UINT_PTR nIDEvent);
+	afx_msg void OnClose();
+	DECLARE_MESSAGE_MAP()
+};
 
 /////////////////////////////////////////////////////////////////////////////
 // CCameraScanDlg dialog

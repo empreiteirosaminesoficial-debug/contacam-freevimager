@@ -68,6 +68,7 @@ class CDib;
 #ifdef VIDEODEVICEDOC
 class CVideoDeviceDoc;
 class CFoundCamera;
+class CSpyProgressWnd;
 #endif
 
 class CMainFrame : public CMDIFrameWnd, public CTwain
@@ -321,6 +322,9 @@ protected:
 	afx_msg LONG OnThreadSafeAutoFixStart(WPARAM wparam, LPARAM lparam);
 	afx_msg LONG OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam);
 	CStringArray m_saAutoFixRunning;	// device path names the Spy is searching right now (UI thread only)
+	CMapStringToPtr m_mapSpyProgressWnd;	// device path name -> HWND of the window with the tests shown over the camera
+	afx_msg LONG OnThreadSafeAutoFixStatus(WPARAM wparam, LPARAM lparam);
+	CSpyProgressWnd* GetSpyProgressWnd(const CString& sDevicePathName);
 	int FindAutoFixRunning(const CString& sDevicePathName);
 	afx_msg LONG OnRemoveCameraConfig(WPARAM wparam, LPARAM lparam);
 	afx_msg void OnRecSpeedClick();

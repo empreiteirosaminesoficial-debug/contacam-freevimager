@@ -81,6 +81,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CMDIFrameWnd)
 	ON_MESSAGE(WM_THREADSAFE_AUTOSCAN_DONE, OnThreadSafeAutoScanDone)
 	ON_MESSAGE(WM_THREADSAFE_AUTOFIX_START, OnThreadSafeAutoFixStart)
 	ON_MESSAGE(WM_THREADSAFE_AUTOFIX_DONE, OnThreadSafeAutoFixDone)
+	ON_MESSAGE(WM_THREADSAFE_AUTOFIX_STATUS, OnThreadSafeAutoFixStatus)
 	ON_MESSAGE(WM_REMOVE_CAMERA_CONFIG, OnRemoveCameraConfig)
 	ON_COMMAND(ID_INDICATOR_REC_SPEED, OnRecSpeedClick)
 	ON_COMMAND(ID_CROP_CAMERA, OnCropCamera)
@@ -2462,9 +2463,29 @@ LONG CMainFrame::OnThreadSafeAutoFixStart(WPARAM wparam, LPARAM lparam)
 	}
 
 	CString sDevicePathName(pCtx->m_sDevicePathName);
+	BOOL bShowTests = !pCtx->m_bLearnOnly;
 	pCtx->m_hNotify = GetSafeHwnd();
 	if (StartAutoFix(pCtx)) // the ownership passes to the scan thread (it posts WM_THREADSAFE_AUTOFIX_DONE)
+	{
 		m_saAutoFixRunning.Add(sDevicePathName);
+
+		// Window over the camera with the details of each test (not for the background learning)
+		CVideoDeviceDoc* pDoc = FindVideoDeviceDoc(sDevicePathName);
+		if (bShowTests && pDoc && !GetSpyProgressWnd(sDevicePathName))
+		{
+			CSpyProgressWnd* pWnd = new CSpyProgressWnd;
+			CString sTitle;
+			sTitle.Format(_T("Spy - testes de \"%s\""), pDoc->GetAssignedDeviceName());
+			if (pWnd->Create(this, pDoc->GetView(), sTitle)) // self deleting from now on
+			{
+				m_mapSpyProgressWnd.SetAt(sDevicePathName, (void*)pWnd->GetSafeHwnd());
+				pWnd->AddLine(wparam == 1 ?	_T("Spy iniciado pelo bot\u00e3o: testando todas as portas, fabricantes e protocolos.") :
+											_T("Spy autom\u00e1tico: a c\u00e2mera est\u00e1 sem conex\u00e3o h\u00e1 2 minutos."));
+			}
+			else
+				delete pWnd;
+		}
+	}
 	else if (wparam == 1)
 	{
 		CVideoDeviceDoc* pDoc = FindVideoDeviceDoc(sDevicePathName);
@@ -2472,6 +2493,42 @@ LONG CMainFrame::OnThreadSafeAutoFixStart(WPARAM wparam, LPARAM lparam)
 			pDoc->m_bSpyRunning = FALSE;
 		StatusText(_T("Spy: n\u00e3o foi poss\u00edvel iniciar a busca."));
 	}
+	return 0;
+}
+
+CSpyProgressWnd* CMainFrame::GetSpyProgressWnd(const CString& sDevicePathName)
+{
+	void* p = NULL;
+	if (!m_mapSpyProgressWnd.Lookup(sDevicePathName, p))
+		return NULL;
+	HWND hWnd = (HWND)p;
+	CWnd* pWnd = ::IsWindow(hWnd) ? CWnd::FromHandlePermanent(hWnd) : NULL;
+	if (!pWnd)
+	{
+		// Closed by the person or by its timer
+		m_mapSpyProgressWnd.RemoveKey(sDevicePathName);
+		return NULL;
+	}
+	return (CSpyProgressWnd*)pWnd;
+}
+
+// A test detail of the camera Spy: shown in the window over the camera
+LONG CMainFrame::OnThreadSafeAutoFixStatus(WPARAM wparam, LPARAM lparam)
+{
+	CString* pLine = (CString*)lparam;
+	if (!pLine)
+		return 0;
+	CString sDevicePathName, sStatus;
+	int nTab = pLine->Find(_T('\t'));
+	if (nTab > 0)
+	{
+		sDevicePathName = pLine->Left(nTab);
+		sStatus = pLine->Mid(nTab + 1);
+		CSpyProgressWnd* pWnd = GetSpyProgressWnd(sDevicePathName);
+		if (pWnd)
+			pWnd->AddLine(sStatus);
+	}
+	delete pLine;
 	return 0;
 }
 
@@ -2494,7 +2551,7 @@ int CMainFrame::FindAutoFixRunning(const CString& sDevicePathName)
 static CString SpyFoundToString(const CFoundCamera& cam)
 {
 	CString s;
-	s.Format(_T("%s\t%s\t%d\t%s\t%s\t%d\t%s"), cam.m_sType, cam.m_sHost, cam.m_nPort, cam.m_sUrl, cam.m_sStreamPath, cam.m_nMode, cam.m_sMaker);
+	s.Format(_T("%s\t%s\t%d\t%s\t%s\t%d\t%s\t%d"), cam.m_sType, cam.m_sHost, cam.m_nPort, cam.m_sUrl, cam.m_sStreamPath, cam.m_nMode, cam.m_sMaker, cam.m_nTransportMask);
 	return s;
 }
 
@@ -2509,6 +2566,8 @@ static BOOL SpyFoundFromString(const CString& s, CFoundCamera& cam)
 		!AfxExtractSubString(sMode, s, 5, _T('\t')))
 		return FALSE;
 	AfxExtractSubString(cam.m_sMaker, s, 6, _T('\t'));
+	CString sMask;
+	cam.m_nTransportMask = AfxExtractSubString(sMask, s, 7, _T('\t')) && !sMask.IsEmpty() ? _ttoi(sMask) : -1;
 	cam.m_nPort = _ttoi(sPort);
 	cam.m_nMode = _ttoi(sMode);
 	return (!cam.m_sHost.IsEmpty() && (!cam.m_sUrl.IsEmpty() || cam.m_nMode >= 0));
@@ -2593,8 +2652,10 @@ int CMainFrame::ApplyFoundCamera(const CString& sDevicePathName, const CFoundCam
 	if (sNewDevicePath == sDevicePathName)
 		return 2;
 	if (nTransport < 0)
+		nTransport = cam.GetBestTransport(); // first transport accepted in the test sequence TCP/UDP, TCP, UDP, Sem
+	if (nTransport < 0)
 	{
-		// Only force TCP for the cameras already known to need it (Yoosee/Gwell); everything else
+		// Not tested: only force TCP for the cameras already known to need it (Yoosee/Gwell); everything else
 		// keeps the normal UDP-first default, several cameras answer 400 Bad Request to a TCP-only SETUP
 		BOOL bYoosee = (cam.m_sInfo.Find(_T("Yoosee")) >= 0 || cam.m_sInfo.Find(_T("Gwell")) >= 0 ||
 						cam.m_sMaker.Find(_T("Yoosee")) >= 0 || cam.m_sMaker.Find(_T("Gwell")) >= 0);
@@ -2641,6 +2702,19 @@ LONG CMainFrame::OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam)
 		aNew.Add(pCtx->m_Result);
 	MergeSpyFound(pCtx->m_sDevicePathName, aNew);
 
+	// End of the sequence: last line and the window over the camera closes by itself
+	CSpyProgressWnd* pProgressWnd = GetSpyProgressWnd(pCtx->m_sDevicePathName);
+	if (pProgressWnd)
+	{
+		CString sResult;
+		if (aNew.GetSize() > 0)
+			sResult.Format(_T("Resultado: %d configura\u00e7\u00e3o(\u00f5es) respondeu(ram)."), (int)aNew.GetSize());
+		else
+			sResult = _T("Resultado: nenhuma configura\u00e7\u00e3o respondeu.");
+		pProgressWnd->Finish(sResult);
+		m_mapSpyProgressWnd.RemoveKey(pCtx->m_sDevicePathName);
+	}
+
 	CVideoDeviceDoc* pOld = FindVideoDeviceDoc(pCtx->m_sDevicePathName);
 	if (pOld && pCtx->m_bSilentApply)
 		pOld->m_bSpyRunning = FALSE;
@@ -2672,15 +2746,15 @@ LONG CMainFrame::OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam)
 		CString sMsg;
 		if (aNew.GetSize() == 0)
 		{
-			StatusText(_T("Spy: busca concluída, nada encontrado."));
-			::AfxMessageBox(_T("O Spy não encontrou nenhuma configuração que respondesse para essa câmera."), MB_OK | MB_ICONINFORMATION);
+			StatusText(_T("Spy: busca conclu\u00edda, nada encontrado."));
+			::AfxMessageBox(_T("O Spy n\u00e3o encontrou nenhuma configura\u00e7\u00e3o que respondesse para essa c\u00e2mera."), MB_OK | MB_ICONINFORMATION);
 		}
 		else if (pOld->m_bCaptureStarted && !pOld->m_bWatchDogVideoAlarm)
 		{
 			// The camera is working: do not replace it, the person chooses from the list
-			sMsg.Format(_T("Spy: %d configuração(ões) encontrada(s)."), (int)aNew.GetSize());
+			sMsg.Format(_T("Spy: %d configura\u00e7\u00e3o(\u00f5es) encontrada(s)."), (int)aNew.GetSize());
 			StatusText(sMsg);
-			sMsg.Format(_T("O Spy encontrou %d configuração(ões) que respondem para \"%s\".\n\nA câmera está funcionando, então nada foi alterado.\nPara trocar, clique na seta ao lado do botão Spy da câmera e escolha na lista de protocolos detectados."),
+			sMsg.Format(_T("O Spy encontrou %d configura\u00e7\u00e3o(\u00f5es) que respondem para \"%s\".\n\nA c\u00e2mera est\u00e1 funcionando, ent\u00e3o nada foi alterado.\nPara trocar, clique na seta ao lado do bot\u00e3o Spy da c\u00e2mera e escolha na lista de protocolos detectados."),
 						(int)aNew.GetSize(), pOld->GetAssignedDeviceName());
 			::AfxMessageBox(sMsg, MB_OK | MB_ICONINFORMATION);
 		}
@@ -2691,12 +2765,12 @@ LONG CMainFrame::OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam)
 			for (int i = 0 ; i < aNew.GetSize() && nRes == 2 ; i++)
 				nRes = ApplyFoundCamera(pCtx->m_sDevicePathName, aNew[i], pCtx->m_sUser, pCtx->m_sPass);
 			if (nRes == 1)
-				StatusText(_T("Spy: nova configuração aplicada."));
+				StatusText(_T("Spy: nova configura\u00e7\u00e3o aplicada."));
 			else
 			{
-				StatusText(_T("Spy: busca concluída."));
-				::AfxMessageBox(nRes == 2 ?	_T("O Spy não encontrou uma configuração diferente da atual para essa câmera.") :
-											_T("O Spy encontrou uma configuração, mas não conseguiu abrir a câmera com ela."), MB_OK | MB_ICONINFORMATION);
+				StatusText(_T("Spy: busca conclu\u00edda."));
+				::AfxMessageBox(nRes == 2 ?	_T("O Spy n\u00e3o encontrou uma configura\u00e7\u00e3o diferente da atual para essa c\u00e2mera.") :
+											_T("O Spy encontrou uma configura\u00e7\u00e3o, mas n\u00e3o conseguiu abrir a c\u00e2mera com ela."), MB_OK | MB_ICONINFORMATION);
 			}
 		}
 		delete pCtx;
@@ -2715,7 +2789,7 @@ LONG CMainFrame::OnThreadSafeAutoFixDone(WPARAM wparam, LPARAM lparam)
 		else if (SpyFoundDevicePathName(pCtx->m_Result) != pCtx->m_sDevicePathName)
 		{
 			CString sMsg;
-			sMsg.Format(_T("A câmera \"%s\" não conectou em 2 minutos.\n\nO Spy encontrou uma configuração que responde:\n%s\n\nAplicar? A câmera antiga será fechada e removida (as gravações não são apagadas) e a nova será aberta."),
+			sMsg.Format(_T("A c\u00e2mera \"%s\" n\u00e3o conectou em 2 minutos.\n\nO Spy encontrou uma configura\u00e7\u00e3o que responde:\n%s\n\nAplicar? A c\u00e2mera antiga ser\u00e1 fechada e removida (as grava\u00e7\u00f5es n\u00e3o s\u00e3o apagadas) e a nova ser\u00e1 aberta."),
 						pOld->GetAssignedDeviceName(), pCtx->m_Result.m_sUrl);
 			if (::AfxMessageBox(sMsg, MB_YESNO | MB_ICONQUESTION) == IDYES)
 				ApplyFoundCamera(pCtx->m_sDevicePathName, pCtx->m_Result, pCtx->m_sUser, pCtx->m_sPass);

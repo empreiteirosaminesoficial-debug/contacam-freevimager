@@ -1114,15 +1114,15 @@ void CVideoDeviceChildFrame::OnToolbarDropDown(NMHDR* pNMHDR, LRESULT* pResult)
 			if (!menu.CreatePopupMenu())
 				break;
 			if (!bNetCam)
-				menu.AppendMenu(MF_STRING, SPY_SEARCH, _T("Procurar câmeras na rede..."));
+				menu.AppendMenu(MF_STRING, SPY_SEARCH, _T("Procurar c\u00e2meras na rede..."));
 			else if (bRunning)
 				menu.AppendMenu(MF_STRING | MF_GRAYED, SPY_SEARCH, _T("Procurando... (aguarde o resultado)"));
 			else
 				menu.AppendMenu(MF_STRING, SPY_SEARCH, _T("Procurar agora (testar portas, fabricantes e protocolos)"));
 			menu.AppendMenu(MF_SEPARATOR);
 			menu.AppendMenu(MF_STRING | (bAuto ? MF_CHECKED : MF_UNCHECKED), SPY_AUTO,
-							bAuto ?	_T("Spy automático: ON  (câmera sem conexão por 2 minutos)") :
-									_T("Spy automático: OFF  (câmera sem conexão por 2 minutos)"));
+							bAuto ?	_T("Spy autom\u00e1tico: ON  (c\u00e2mera sem conex\u00e3o por 2 minutos)") :
+									_T("Spy autom\u00e1tico: OFF  (c\u00e2mera sem conex\u00e3o por 2 minutos)"));
 			menu.AppendMenu(MF_STRING | (bLearn ? MF_CHECKED : MF_UNCHECKED), SPY_LEARN,
 							bLearn ?	_T("Aprender alternativa ao conectar: ON") :
 										_T("Aprender alternativa ao conectar: OFF"));
@@ -1134,11 +1134,12 @@ void CVideoDeviceChildFrame::OnToolbarDropDown(NMHDR* pNMHDR, LRESULT* pResult)
 				menu.AppendMenu(MF_STRING | MF_GRAYED, 0, sTitle);
 				if (aFound.GetSize() == 0)
 					menu.AppendMenu(MF_STRING | MF_GRAYED, 0, _T("    nenhum ainda: use \"Procurar agora\""));
-				static const LPCTSTR TRANSPORTS[] = {	_T("Automático"),
-														_T("TCP (somente TCP)"),
+				// Same sequence as the test: TCP/UDP, TCP, UDP, Sem (value = RTSP transport setting, bit = test result)
+				static const LPCTSTR TRANSPORTS[] = {	_T("Autom\u00e1tico (o primeiro que passou no teste)"),
 														_T("TCP/UDP (TCP primeiro; UDP se falhar)"),
+														_T("TCP (somente TCP)"),
 														_T("UDP (somente UDP)"),
-														_T("Sem (padrão da câmera)") };
+														_T("Sem (padr\u00e3o da c\u00e2mera)") };
 				for (int i = 0 ; i < aFound.GetSize() && i < 30 ; i++)
 				{
 					const CFoundCamera& cam = aFound[i];
@@ -1150,11 +1151,22 @@ void CVideoDeviceChildFrame::OnToolbarDropDown(NMHDR* pNMHDR, LRESULT* pResult)
 					sItem.Format(_T("%s  porta %d  -  %s  %s%s"),
 								cam.m_sType.IsEmpty() ? _T("RTSP") : (LPCTSTR)cam.m_sType,
 								cam.m_nPort,
-								cam.m_sMaker.IsEmpty() ? _T("Automático") : (LPCTSTR)cam.m_sMaker,
+								cam.m_sMaker.IsEmpty() ? _T("Autom\u00e1tico") : (LPCTSTR)cam.m_sMaker,
 								(LPCTSTR)sPath,
 								bInUse ? _T("   (em uso)") : _T(""));
 					sItem.Replace(_T("&"), _T("&&"));
 					UINT uiFlags = MF_STRING | (bInUse ? MF_CHECKED : MF_UNCHECKED) | (bRunning ? MF_GRAYED : 0);
+					if (cam.m_nTransportMask >= 0 && !cam.m_sUrl.IsEmpty())
+					{
+						static const LPCTSTR SHORT_NAMES[] = { _T("TCP/UDP"), _T("TCP"), _T("UDP"), _T("Sem") };
+						CString sOk;
+						for (int b = 0 ; b < 4 ; b++)
+						{
+							if (cam.m_nTransportMask & (1 << b))
+								sOk += (sOk.IsEmpty() ? _T("") : _T(" ")) + CString(SHORT_NAMES[b]);
+						}
+						sItem += _T("   [") + (sOk.IsEmpty() ? CString(_T("nenhum transporte passou")) : sOk) + _T("]");
+					}
 					if (cam.m_sType == _T("HTTP") || cam.m_sUrl.IsEmpty())
 						menu.AppendMenu(uiFlags, SPY_ITEM_BASE + i * 10, sItem); // HTTP: no RTSP transport
 					else
@@ -1164,7 +1176,13 @@ void CVideoDeviceChildFrame::OnToolbarDropDown(NMHDR* pNMHDR, LRESULT* pResult)
 						if (!sub.CreatePopupMenu())
 							continue;
 						for (int t = 0 ; t < 5 ; t++)
-							sub.AppendMenu(MF_STRING, SPY_ITEM_BASE + i * 10 + t, CString(_T("Aplicar com transporte: ")) + TRANSPORTS[t]);
+						{
+							CString sSub(CString(_T("Aplicar com transporte: ")) + TRANSPORTS[t]);
+							BOOL bTestOk = (t > 0 && cam.m_nTransportMask > 0 && (cam.m_nTransportMask & (1 << (t - 1))));
+							if (t > 0 && cam.m_nTransportMask >= 0)
+								sSub += bTestOk ? _T("   [teste: OK]") : _T("   [teste: falhou]");
+							sub.AppendMenu(MF_STRING | (bTestOk ? MF_CHECKED : 0), SPY_ITEM_BASE + i * 10 + t, sSub);
+						}
 						menu.AppendMenu(MF_POPUP | uiFlags, (UINT_PTR)sub.Detach(), sItem);
 					}
 				}
@@ -1193,19 +1211,21 @@ void CVideoDeviceChildFrame::OnToolbarDropDown(NMHDR* pNMHDR, LRESULT* pResult)
 			{
 				int i = (int)(uiCmd - SPY_ITEM_BASE) / 10;
 				int t = (int)(uiCmd - SPY_ITEM_BASE) % 10;
+				static const int APPLY_TRANSPORT_VALUES[] = { -1, 1, 0, 2, 3 }; // Autom\u00e1tico, TCP/UDP, TCP, UDP, Sem
 				if (i >= 0 && i < aFound.GetSize())
 				{
 					CString sMsg;
-					sMsg.Format(_T("Aplicar esta configuração em \"%s\"?\n\n%s porta %d - %s\n%s\n\nA câmera será reaberta com ela (as gravações não são apagadas)."),
+					sMsg.Format(_T("Aplicar esta configura\u00e7\u00e3o em \"%s\"?\n\n%s porta %d - %s\n%s\n\nA c\u00e2mera ser\u00e1 reaberta com ela (as grava\u00e7\u00f5es n\u00e3o s\u00e3o apagadas)."),
 								pDoc->GetAssignedDeviceName(), aFound[i].m_sType, aFound[i].m_nPort, aFound[i].m_sMaker,
 								aFound[i].m_sUrl.IsEmpty() ? aFound[i].m_sStreamPath : aFound[i].m_sUrl);
 					if (::AfxMessageBox(sMsg, MB_YESNO | MB_ICONQUESTION) == IDYES)
 					{
-						int nRes = pMainFrame->ApplyFoundCamera(sDevicePathName, aFound[i], pDoc->m_sHttpGetFrameUsername, pDoc->m_sHttpGetFramePassword, t - 1);
+						int nRes = pMainFrame->ApplyFoundCamera(sDevicePathName, aFound[i], pDoc->m_sHttpGetFrameUsername, pDoc->m_sHttpGetFramePassword,
+																(t >= 1 && t <= 4) ? APPLY_TRANSPORT_VALUES[t] : -1);
 						if (nRes == 2)
-							::AfxMessageBox(_T("Essa já é a configuração em uso nesta câmera."), MB_OK | MB_ICONINFORMATION);
+							::AfxMessageBox(_T("Essa j\u00e1 \u00e9 a configura\u00e7\u00e3o em uso nesta c\u00e2mera."), MB_OK | MB_ICONINFORMATION);
 						else if (nRes == 0)
-							::AfxMessageBox(_T("Não foi possível abrir a câmera com essa configuração."), MB_OK | MB_ICONWARNING);
+							::AfxMessageBox(_T("N\u00e3o foi poss\u00edvel abrir a c\u00e2mera com essa configura\u00e7\u00e3o."), MB_OK | MB_ICONWARNING);
 					}
 				}
 			}
