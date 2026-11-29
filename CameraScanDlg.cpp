@@ -2312,7 +2312,13 @@ static void OnvifStreams(CScanSink& sink, const CString& sHost, const CString& s
 		{
 			CStringA sXAddr(XmlElementText(sAnswer, "XAddr", nMedia));
 			if (!sXAddr.IsEmpty())
-				sMediaPath = HttpUrlPath(sXAddr, nMediaPort);
+			{
+				CStringA sXPath(HttpUrlPath(sXAddr, nMediaPort));
+				if (!sXPath.IsEmpty())
+					sMediaPath = sXPath;
+				if (nMediaPort <= 0 || nMediaPort > 65535)
+					nMediaPort = nPort;
+			}
 		}
 		sStatus.Format(_T("    ONVIF porta %d: c\u00e2mera ONVIF, servi\u00e7o de m\u00eddia na porta %d %s"), nPort, nMediaPort, (LPCTSTR)CString(sMediaPath));
 		sink.OnStatus(sStatus);
