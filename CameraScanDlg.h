@@ -147,7 +147,8 @@ public:
 	virtual int GetSkipMode(int nPort) { return (m_bSkipOld && nPort == m_nOldPort) ? m_nOldMode : -1; };
 	virtual void OnFound(const CFoundCamera& cam) { if (!m_bFound && (!cam.m_sUrl.IsEmpty() || cam.m_nMode >= 0)) { m_Result = cam; m_bFound = TRUE; } };
 	virtual void OnStatus(const CString& sStatus) { ; };
-	virtual BOOL IsCancelled() { return m_bCancel; };
+	// Stops at the first combination that works (before it kept testing every port and maker after finding one)
+	virtual BOOL IsCancelled() { return m_bCancel || m_bFound; };
 	virtual DWORD GetBatchDelayMs() { return 150; };
 
 	CString m_sDevicePathName;	// the camera that does not connect
